@@ -35,6 +35,22 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 - No scraper. `tools/scrape/` is empty, and is probably unnecessary: the client
   is updated daily with the live season.
 
+### Known wart: two competing catalog models
+
+`src/domain/catalog.ts` defines `Spell`, `Talent` and `Catalog` with fields the
+extractor does **not** populate — `resource`, `cooldownMs`, `castTimeMs`,
+`maxRank`, `requires`, `custom`, `provenance`, `season`. It was written before
+the data was in hand and is currently aspirational.
+
+`src/data/catalog-data.ts` defines the shape that actually ships (`CatalogCard`,
+`CatalogFile`). **That is the real one.** `buildTotals()` / `grantAtLevel()` in
+the domain module are live and correct; its type definitions are not.
+
+Reconcile these before building on either — most cleanly by trimming the domain
+types down to what the catalog really carries, and extending the extractor only
+where a field turns out to be needed. Do not assume `Spell` or `Talent` describe
+anything on disk.
+
 ## What the catalog contains
 
 Per card: `spell`, `name`, `rank`, `description`, `families[]`, `grades[]`,
