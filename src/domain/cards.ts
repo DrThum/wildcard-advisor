@@ -58,6 +58,38 @@ export const SLOTS = {
   talentGolden: 3,
 } as const;
 
+/**
+ * The level an ability must be available at to be one of the 4 chosen outright.
+ *
+ * A prestige starts the character at level 1, so the abilities picked before the
+ * run begins are only the ones the character could already use there. Everything
+ * else has to arrive the other way -- by a level grant, or by a slotted card
+ * guaranteeing it during the run. That is what makes the two ability groups
+ * different pools rather than two lists drawn from one.
+ */
+export const STARTING_ABILITY_LEVEL = 1;
+
+/** The fields the starting-ability rule reads. `CatalogCard` satisfies it. */
+export interface AbilityAvailability {
+  readonly families: readonly CardFamily[];
+  readonly requiredLevel: number | null;
+}
+
+/**
+ * Can this ability be chosen outright at prestige?
+ *
+ * A `null` `requiredLevel` is **not** treated as level 1. It means the card has
+ * no entry in `CharacterAdvancementData.json`, which covers 43% of the pool (see
+ * docs/dbc-findings.md) -- so null is "unknown", and 692 of the 1,311 ability
+ * cards are in that state. Reading unknown as unrestricted would put ~774 cards
+ * in the starting pool on an inference the data does not support, and offering a
+ * start the game then refuses is the same class of failure as naming a spell
+ * that does not exist. Known-level-1 only; everything else is a slotted card.
+ */
+export function isStartingAbility(card: AbilityAvailability): boolean {
+  return card.families.includes('DEFAULT') && card.requiredLevel === STARTING_ABILITY_LEVEL;
+}
+
 export interface CardLoadout {
   readonly abilities: readonly SkillCard[];
   readonly talents: readonly SkillCard[];

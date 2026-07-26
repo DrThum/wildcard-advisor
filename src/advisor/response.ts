@@ -22,30 +22,51 @@
  *   very likely the wrong card.
  * - **Wrong family** — a talent offered for an ability slot. They are different
  *   slots and never interchangeable.
+ * - **Wrong availability** — an ability offered as a starting pick when it is
+ *   not available at level 1, or the reverse. The two ability pools are
+ *   disjoint, so this is a real slot error and not a matter of taste.
  * - **Duplicate** — the same spell twice, or slotted as a card after being
  *   chosen as a starting ability, which spends a slot to guarantee something the
  *   character already has.
  * - **Wrong count** — reported, never padded. Inventing a filler pick to reach
  *   six would be the model's failure mode, not a fix for it.
+ *
+ * ## Build-defining cards are the one thing this module *adds* to a reply
+ *
+ * Everywhere else, a bad reply loses picks and never gains them, because the
+ * only thing that could fill the gap is invention. A build-defining card is the
+ * exception and not an inconsistency: the card is one the player chose, from the
+ * shortlist retrieval already vouched for, so pinning it in asserts nothing the
+ * app did not already know. What it costs is the model's lowest-priority pick in
+ * that group, which is dropped to make room and reported as such -- so the
+ * player sees the trade rather than a loadout that quietly rearranged itself.
  */
 
 import type { CatalogCard } from '../data/catalog-data.ts';
-import type { RetrievalResult } from '../retrieval/retrieve.ts';
+import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import { ABILITY_CARD_PICKS, STARTING_ABILITIES, TALENT_CARD_PICKS } from './prompt.ts';
 
 export interface AdvicePick {
   readonly card: CatalogCard;
-  /** The model's reasoning for this pick, as written. */
+  /** The model's reasoning for this pick, as written. Empty when pinned. */
   readonly why: string;
+  /**
+   * Placed by the player, not chosen by the model: a build-defining card the
+   * reply omitted. The UI must say so rather than presenting it as advice.
+   */
+  readonly pinned: boolean;
 }
 
 export type AdviceProblemKind =
   | 'unknown-spell'
   | 'name-mismatch'
   | 'wrong-family'
+  | 'wrong-availability'
   | 'duplicate'
   | 'wrong-count'
-  | 'malformed-pick';
+  | 'malformed-pick'
+  | 'pinned-required'
+  | 'over-subscribed';
 
 export interface AdviceProblem {
   readonly kind: AdviceProblemKind;
@@ -133,13 +154,39 @@ function sameName(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
+/**
+ * A pool this group does *not* draw from, with the sentence explaining why.
+ *
+ * Named rather than lumped into "unknown spell" because the three failures are
+ * different mistakes with different fixes: a talent in an ability slot is a
+ * category error, while a level-12 ability offered as a starting pick is the
+ * model reaching across a rule it was given. Telling them apart is what makes
+ * the rejection list diagnostic instead of a list of dropped ids.
+ */
+interface Alternate {
+  readonly cards: ReadonlyMap<number, CatalogCard>;
+  readonly kind: AdviceProblemKind;
+  /** Completes `"<name> (<id>) ..."`. */
+  readonly reason: string;
+}
+
 interface ResolveContext {
   readonly allowed: ReadonlyMap<number, CatalogCard>;
   /** Cards allowed elsewhere, so a wrong-slot pick is named as such. */
-  readonly otherFamily: ReadonlyMap<number, CatalogCard>;
-  readonly otherFamilyLabel: string;
+  readonly alternates: readonly Alternate[];
   readonly group: AdviceGroup;
   readonly limit: number;
+}
+
+function findAlternate(
+  alternates: readonly Alternate[],
+  spell: number,
+): { alternate: Alternate; card: CatalogCard } | null {
+  for (const alternate of alternates) {
+    const card = alternate.cards.get(spell);
+    if (card) return { alternate, card };
+  }
+  return null;
 }
 
 function resolveGroup(
@@ -166,13 +213,13 @@ function resolveGroup(
 
     const card = context.allowed.get(spell);
     if (!card) {
-      const elsewhere = context.otherFamily.get(spell);
+      const elsewhere = findAlternate(context.alternates, spell);
       problems.push(
         elsewhere
           ? {
-              kind: 'wrong-family',
+              kind: elsewhere.alternate.kind,
               group,
-              message: `${elsewhere.name} (${String(spell)}) is a ${context.otherFamilyLabel} card and cannot fill this slot`,
+              message: `${elsewhere.card.name} (${String(spell)}) ${elsewhere.alternate.reason}`,
             }
           : {
               kind: 'unknown-spell',
@@ -206,14 +253,17 @@ function resolveGroup(
     }
 
     claimed.set(spell, group);
-    picks.push({ card, why: asString(entry.why) });
+    picks.push({ card, why: asString(entry.why), pinned: false });
   }
 
-  if (picks.length !== context.limit) {
+  // Over-long is reported here, because after the trim below the evidence is
+  // gone. Short is reported after pinning instead: a group missing one pick that
+  // a build-defining card then fills was never short.
+  if (picks.length > context.limit) {
     problems.push({
       kind: 'wrong-count',
       group: context.group,
-      message: `${String(picks.length)} valid pick(s) for ${String(context.limit)} slot(s)`,
+      message: `${String(picks.length)} valid pick(s) for ${String(context.limit)} slot(s); the extra were dropped`,
     });
   }
 
@@ -222,6 +272,67 @@ function resolveGroup(
 
 function byId(cards: readonly { card: CatalogCard }[]): Map<number, CatalogCard> {
   return new Map(cards.map((c) => [c.card.spell, c.card]));
+}
+
+/**
+ * Forces the build-defining cards of one group into its picks.
+ *
+ * They go to the front: the player decided the build is about them, so they lead
+ * the priority order the model was asked to produce. Room is made from the tail,
+ * which is the model's own lowest-priority pick -- the least-cost displacement
+ * available, and the only one that does not require judging picks the app has no
+ * basis to judge.
+ *
+ * Over-subscription is reported and truncated rather than silently overflowing.
+ * A player who marks seven talents build-defining has asked for more than the
+ * six slots exist for, and needs to be told which one did not fit.
+ */
+function pinRequired(
+  picks: readonly AdvicePick[],
+  required: readonly Candidate[],
+  group: AdviceGroup,
+  limit: number,
+  problems: AdviceProblem[],
+): AdvicePick[] {
+  if (required.length === 0) return [...picks];
+
+  const fitting = required.slice(0, limit);
+  if (required.length > limit) {
+    problems.push({
+      kind: 'over-subscribed',
+      group,
+      message:
+        `${String(required.length)} build-defining cards for ${String(limit)} slot(s); ` +
+        `${required
+          .slice(limit)
+          .map((c) => c.card.name)
+          .join(', ')} could not be placed`,
+    });
+  }
+
+  const present = new Set(picks.map((p) => p.card.spell));
+  const missing = fitting.filter((c) => !present.has(c.card.spell));
+  if (missing.length === 0) return [...picks];
+
+  const kept = picks.slice(0, Math.max(0, limit - missing.length));
+  const displaced = picks.slice(kept.length);
+
+  for (const candidate of missing) {
+    problems.push({
+      kind: 'pinned-required',
+      group,
+      message: `${candidate.card.name} was marked build-defining but the model left it out; it was placed anyway`,
+    });
+  }
+  for (const pick of displaced) {
+    problems.push({
+      kind: 'pinned-required',
+      group,
+      message: `${pick.card.name} was dropped to make room for a build-defining card`,
+    });
+  }
+
+  return [...missing.map((c) => ({ card: c.card, why: '', pinned: true })), ...kept];
 }
 
 /**
@@ -239,17 +350,33 @@ export function parseAdvice(text: string, retrieval: RetrievalResult): Advice {
   }
   const body = payload as Record<string, unknown>;
 
+  const starting = byId(retrieval.startingAbilities);
   const abilities = byId(retrieval.abilities);
   const talents = byId(retrieval.talents);
   const problems: AdviceProblem[] = [];
   const claimed = new Map<number, AdviceGroup>();
 
+  const notStartable: Alternate = {
+    cards: abilities,
+    kind: 'wrong-availability',
+    reason: 'is not available at level 1, so it can only be slotted as an ability card',
+  };
+  const startable: Alternate = {
+    cards: starting,
+    kind: 'wrong-availability',
+    reason: 'is available at level 1, so it is a starting ability rather than a slotted card',
+  };
+  const isTalent: Alternate = {
+    cards: talents,
+    kind: 'wrong-family',
+    reason: 'is a talent card and cannot fill an ability slot',
+  };
+
   const startingAbilities = resolveGroup(
     rawPicks(body['startingAbilities']),
     {
-      allowed: abilities,
-      otherFamily: talents,
-      otherFamilyLabel: 'talent',
+      allowed: starting,
+      alternates: [notStartable, isTalent],
       group: 'startingAbilities',
       limit: STARTING_ABILITIES,
     },
@@ -261,8 +388,7 @@ export function parseAdvice(text: string, retrieval: RetrievalResult): Advice {
     rawPicks(body['abilityCards']),
     {
       allowed: abilities,
-      otherFamily: talents,
-      otherFamilyLabel: 'talent',
+      alternates: [startable, isTalent],
       group: 'abilityCards',
       limit: ABILITY_CARD_PICKS,
     },
@@ -274,8 +400,18 @@ export function parseAdvice(text: string, retrieval: RetrievalResult): Advice {
     rawPicks(body['talentCards']),
     {
       allowed: talents,
-      otherFamily: abilities,
-      otherFamilyLabel: 'ability',
+      alternates: [
+        {
+          cards: starting,
+          kind: 'wrong-family',
+          reason: 'is an ability and cannot fill a talent slot',
+        },
+        {
+          cards: abilities,
+          kind: 'wrong-family',
+          reason: 'is an ability card and cannot fill a talent slot',
+        },
+      ],
       group: 'talentCards',
       limit: TALENT_CARD_PICKS,
     },
@@ -283,11 +419,45 @@ export function parseAdvice(text: string, retrieval: RetrievalResult): Advice {
     problems,
   );
 
+  const groups = [
+    {
+      group: 'startingAbilities',
+      picks: startingAbilities,
+      pool: retrieval.startingAbilities,
+      limit: STARTING_ABILITIES,
+    },
+    {
+      group: 'abilityCards',
+      picks: abilityCards,
+      pool: retrieval.abilities,
+      limit: ABILITY_CARD_PICKS,
+    },
+    { group: 'talentCards', picks: talentCards, pool: retrieval.talents, limit: TALENT_CARD_PICKS },
+  ] as const;
+
+  const final = groups.map(({ group, picks, pool, limit }) => {
+    const pinned = pinRequired(
+      picks,
+      pool.filter((c) => c.required),
+      group,
+      limit,
+      problems,
+    );
+    if (pinned.length < limit) {
+      problems.push({
+        kind: 'wrong-count',
+        group,
+        message: `${String(pinned.length)} valid pick(s) for ${String(limit)} slot(s)`,
+      });
+    }
+    return pinned;
+  });
+
   return {
     summary: asString(body['summary']),
-    startingAbilities,
-    abilityCards,
-    talentCards,
+    startingAbilities: final[0]!,
+    abilityCards: final[1]!,
+    talentCards: final[2]!,
     caveats: asString(body['caveats']),
     problems,
   };

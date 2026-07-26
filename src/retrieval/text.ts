@@ -103,7 +103,9 @@ export function stem(word: string): string {
  */
 export function tokenize(text: string): string[] {
   const terms: string[] = [];
-  for (const raw of stripTemplates(text).toLowerCase().split(/[^a-z]+/)) {
+  for (const raw of stripTemplates(text)
+    .toLowerCase()
+    .split(/[^a-z]+/)) {
     if (raw.length < 3) continue;
     const term = stem(raw);
     if (term.length < 3 || STOPWORDS.has(term) || STOPWORDS.has(raw)) continue;

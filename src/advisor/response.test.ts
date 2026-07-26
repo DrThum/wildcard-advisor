@@ -3,54 +3,79 @@ import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import { AdviceFormatError, extractJson, parseAdvice } from './response.ts';
 
-function card(spell: number, name: string, talent = false): CatalogCard {
+function card(
+  spell: number,
+  name: string,
+  kind: 'starting' | 'ability' | 'talent' = 'ability',
+): CatalogCard {
   return {
     spell,
     name,
     rank: null,
     description: '',
-    families: talent ? ['TALENT'] : ['DEFAULT'],
+    families: kind === 'talent' ? ['TALENT'] : ['DEFAULT'],
     grades: ['NORMAL', 'GOLDEN'],
     rarities: ['COMMON'],
     class: null,
     tab: null,
     classSource: 'none',
-    requiredLevel: null,
+    // Level 1 is what makes an ability choosable outright; null is "unknown",
+    // which the domain deliberately treats as not startable.
+    requiredLevel: kind === 'starting' ? 1 : null,
     quality: null,
     tags: [],
   };
 }
 
-function candidate(c: CatalogCard): Candidate {
-  return { card: c, score: 1, matchedTerms: [], matchedTags: [], coPick: 0 };
+function candidate(c: CatalogCard, required = false): Candidate {
+  return { card: c, score: 1, matchedTerms: [], matchedTags: [], coPick: 0, required };
 }
 
+const STARTING = [
+  card(1, 'Frost Nova', 'starting'),
+  card(2, 'Frostbolt', 'starting'),
+  card(3, 'Ice Lance', 'starting'),
+  card(4, 'Blizzard', 'starting'),
+  card(5, 'Fire Blast', 'starting'),
+  card(6, 'Arcane Missiles', 'starting'),
+];
 const ABILITIES = [
-  card(1, 'Frost Nova'),
-  card(2, 'Frostbolt'),
-  card(3, 'Ice Lance'),
-  card(4, 'Blizzard'),
-  card(5, 'Cone of Cold'),
-  card(6, 'Deep Freeze'),
-  card(7, 'Frost Ward'),
-  card(8, 'Icy Veins'),
-  card(9, 'Summon Water Elemental'),
-  card(10, 'Cold Snap'),
+  card(11, 'Cone of Cold'),
+  card(12, 'Deep Freeze'),
+  card(13, 'Frost Ward'),
+  card(14, 'Icy Veins'),
+  card(15, 'Summon Water Elemental'),
+  card(16, 'Cold Snap'),
 ];
 const TALENTS = [
-  card(101, 'Piercing Ice', true),
-  card(102, 'Shatter', true),
-  card(103, 'Frostbite', true),
-  card(104, 'Ice Shards', true),
-  card(105, 'Winters Chill', true),
-  card(106, 'Arctic Reach', true),
+  card(101, 'Piercing Ice', 'talent'),
+  card(102, 'Shatter', 'talent'),
+  card(103, 'Frostbite', 'talent'),
+  card(104, 'Ice Shards', 'talent'),
+  card(105, 'Winters Chill', 'talent'),
+  card(106, 'Arctic Reach', 'talent'),
+  // Not in the default reply, so it is the card a pinning test can require.
+  card(107, 'Improved Blizzard', 'talent'),
 ];
 
 const RETRIEVAL: RetrievalResult = {
   terms: ['frost'],
-  abilities: ABILITIES.map(candidate),
-  talents: TALENTS.map(candidate),
+  startingAbilities: STARTING.map((c) => candidate(c)),
+  abilities: ABILITIES.map((c) => candidate(c)),
+  talents: TALENTS.map((c) => candidate(c)),
 };
+
+/** The same shortlist, with `spell` marked build-defining in its own group. */
+function requiring(spell: number): RetrievalResult {
+  const mark = (cs: readonly Candidate[]) =>
+    cs.map((c) => (c.card.spell === spell ? candidate(c.card, true) : c));
+  return {
+    ...RETRIEVAL,
+    startingAbilities: mark(RETRIEVAL.startingAbilities),
+    abilities: mark(RETRIEVAL.abilities),
+    talents: mark(RETRIEVAL.talents),
+  };
+}
 
 function pick(spell: number, name: string) {
   return { spell, name, why: 'because' };
@@ -66,12 +91,12 @@ function reply(overrides: Record<string, unknown> = {}): string {
       pick(4, 'Blizzard'),
     ],
     abilityCards: [
-      pick(5, 'Cone of Cold'),
-      pick(6, 'Deep Freeze'),
-      pick(7, 'Frost Ward'),
-      pick(8, 'Icy Veins'),
-      pick(9, 'Summon Water Elemental'),
-      pick(10, 'Cold Snap'),
+      pick(11, 'Cone of Cold'),
+      pick(12, 'Deep Freeze'),
+      pick(13, 'Frost Ward'),
+      pick(14, 'Icy Veins'),
+      pick(15, 'Summon Water Elemental'),
+      pick(16, 'Cold Snap'),
     ],
     talentCards: [
       pick(101, 'Piercing Ice'),
@@ -125,20 +150,20 @@ describe('parseAdvice', () => {
 
   it('resolves picks to catalog cards, not to the strings the model sent', () => {
     const advice = parseAdvice(reply(), RETRIEVAL);
-    expect(advice.abilityCards[0]!.card).toBe(ABILITIES[4]);
+    expect(advice.abilityCards[0]!.card).toBe(ABILITIES[0]);
   });
 
   it('drops a spell that was never a candidate', () => {
     const advice = parseAdvice(
-      reply({ abilityCards: [pick(99999, 'Pyroblast'), pick(5, 'Cone of Cold')] }),
+      reply({ abilityCards: [pick(99999, 'Pyroblast'), pick(11, 'Cone of Cold')] }),
       RETRIEVAL,
     );
-    expect(advice.abilityCards.map((p) => p.card.spell)).toEqual([5]);
+    expect(advice.abilityCards.map((p) => p.card.spell)).toEqual([11]);
     expect(advice.problems.some((p) => p.kind === 'unknown-spell')).toBe(true);
   });
 
   it('drops a pick whose name disagrees with its id', () => {
-    const advice = parseAdvice(reply({ abilityCards: [pick(5, 'Pyroblast')] }), RETRIEVAL);
+    const advice = parseAdvice(reply({ abilityCards: [pick(11, 'Pyroblast')] }), RETRIEVAL);
     expect(advice.abilityCards).toEqual([]);
     const problem = advice.problems.find((p) => p.kind === 'name-mismatch');
     expect(problem?.message).toContain('Cone of Cold');
@@ -146,7 +171,7 @@ describe('parseAdvice', () => {
 
   it('tolerates casing and stray whitespace in a name', () => {
     const advice = parseAdvice(
-      reply({ abilityCards: [{ spell: 5, name: '  cone of COLD ', why: 'x' }] }),
+      reply({ abilityCards: [{ spell: 11, name: '  cone of COLD ', why: 'x' }] }),
       RETRIEVAL,
     );
     expect(advice.abilityCards).toHaveLength(1);
@@ -154,7 +179,7 @@ describe('parseAdvice', () => {
   });
 
   it('accepts a pick with no name at all', () => {
-    const advice = parseAdvice(reply({ abilityCards: [{ spell: 5, why: 'x' }] }), RETRIEVAL);
+    const advice = parseAdvice(reply({ abilityCards: [{ spell: 11, why: 'x' }] }), RETRIEVAL);
     expect(advice.abilityCards).toHaveLength(1);
   });
 
@@ -171,14 +196,23 @@ describe('parseAdvice', () => {
     expect(advice.problems.some((p) => p.kind === 'wrong-family')).toBe(true);
   });
 
-  it('drops a card that duplicates a starting ability, which would waste the slot', () => {
+  it('refuses a level-1 ability offered as a slotted card, and says why', () => {
+    // The two ability pools are disjoint: a card available at level 1 is a
+    // starting pick, so slotting it would guarantee something already held.
     const advice = parseAdvice(
-      reply({ abilityCards: [pick(1, 'Frost Nova'), pick(5, 'Cone of Cold')] }),
+      reply({ abilityCards: [pick(1, 'Frost Nova'), pick(11, 'Cone of Cold')] }),
       RETRIEVAL,
     );
-    expect(advice.abilityCards.map((p) => p.card.spell)).toEqual([5]);
-    const problem = advice.problems.find((p) => p.kind === 'duplicate');
-    expect(problem?.message).toContain('starting ability');
+    expect(advice.abilityCards.map((p) => p.card.spell)).toEqual([11]);
+    const problem = advice.problems.find((p) => p.kind === 'wrong-availability');
+    expect(problem?.message).toContain('available at level 1');
+  });
+
+  it('refuses an ability that is not level-1 as a starting pick', () => {
+    const advice = parseAdvice(reply({ startingAbilities: [pick(11, 'Cone of Cold')] }), RETRIEVAL);
+    expect(advice.startingAbilities).toEqual([]);
+    const problem = advice.problems.find((p) => p.kind === 'wrong-availability');
+    expect(problem?.message).toContain('not available at level 1');
   });
 
   it('drops a repeat within one group', () => {
@@ -207,7 +241,7 @@ describe('parseAdvice', () => {
           pick(2, 'Frostbolt'),
           pick(3, 'Ice Lance'),
           pick(4, 'Blizzard'),
-          pick(5, 'Cone of Cold'),
+          pick(5, 'Fire Blast'),
         ],
       }),
       RETRIEVAL,
@@ -232,5 +266,66 @@ describe('parseAdvice', () => {
 
   it('rejects a reply that is JSON but not an object', () => {
     expect(() => parseAdvice('[1,2,3]', RETRIEVAL)).toThrow(AdviceFormatError);
+  });
+});
+
+describe('parseAdvice and build-defining cards', () => {
+  it('leaves a reply alone when it already picked them', () => {
+    const advice = parseAdvice(reply(), requiring(101));
+    expect(advice.problems).toEqual([]);
+    expect(advice.talentCards[0]!.pinned).toBe(false);
+  });
+
+  it('pins one the model left out, at the front of its group', () => {
+    const advice = parseAdvice(reply(), requiring(107));
+    expect(advice.talentCards[0]!.card.name).toBe('Improved Blizzard');
+    expect(advice.talentCards[0]!.pinned).toBe(true);
+    expect(advice.talentCards).toHaveLength(6);
+    expect(advice.problems.some((p) => p.kind === 'pinned-required')).toBe(true);
+  });
+
+  it('makes room from the tail, and says what it displaced', () => {
+    const advice = parseAdvice(reply(), requiring(107));
+    expect(advice.talentCards.map((p) => p.card.name)).toEqual([
+      'Improved Blizzard',
+      'Piercing Ice',
+      'Shatter',
+      'Frostbite',
+      'Ice Shards',
+      'Winters Chill',
+    ]);
+    // The model's own lowest-priority pick is the one that goes.
+    const displaced = advice.problems.find((p) => p.message.includes('to make room'));
+    expect(displaced?.message).toContain('Arctic Reach');
+  });
+
+  it('pins into the starting group when the card is level-1 available', () => {
+    const advice = parseAdvice(reply(), requiring(6));
+    expect(advice.startingAbilities[0]!.card.name).toBe('Arcane Missiles');
+    expect(advice.startingAbilities).toHaveLength(4);
+  });
+
+  it('carries no invented reasoning for a pinned card', () => {
+    const advice = parseAdvice(reply(), requiring(107));
+    expect(advice.talentCards[0]!.why).toBe('');
+  });
+
+  it('reports the ones that do not fit rather than overflowing the slots', () => {
+    const all: RetrievalResult = {
+      ...RETRIEVAL,
+      startingAbilities: STARTING.map((c) => candidate(c, true)),
+    };
+    const advice = parseAdvice(reply({ startingAbilities: [] }), all);
+    expect(advice.startingAbilities).toHaveLength(4);
+    const problem = advice.problems.find((p) => p.kind === 'over-subscribed');
+    expect(problem?.message).toContain('Arcane Missiles');
+  });
+
+  it('does not report a short group that pinning then filled', () => {
+    const advice = parseAdvice(reply({ talentCards: [pick(101, 'Piercing Ice')] }), requiring(107));
+    expect(advice.talentCards).toHaveLength(2);
+    // Still short at 2 of 6, so wrong-count stands -- but it counts the pin.
+    const problem = advice.problems.find((p) => p.kind === 'wrong-count');
+    expect(problem?.message).toContain('2 valid pick');
   });
 });

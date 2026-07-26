@@ -44,7 +44,7 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 | `src/ui/view-model.ts`        | The UI's pure half: labels, search, evidence phrasing. Tested.     |
 | `src/ui/advice-view.ts`       | Renders the loadout, the rejections and the shortlist.             |
 | `src/ui/settings-pane.ts`     | Provider / model / key, stored in this browser only.               |
-| `src/ui/held-picker.ts`       | "Cards I already hold" — name search over the pool.                |
+| `src/ui/required-picker.ts`   | "Build-defining cards" — name search over the pool.                |
 | `docs/dbc-findings.md`        | **All derived game-data knowledge. Read this.**                    |
 
 ### What does not exist yet
@@ -260,9 +260,12 @@ one.
 - **`settings-pane.ts`** explains why a static site is asking for an API key,
   renders the stored key masked, and treats an empty key field as "leave it
   alone" rather than "clear it" (there is an explicit _Forget key_).
-- **`held-picker.ts`** searches the pool by name substring, not through the BM25
-  index: the index answers "what fits this idea", this control answers "find the
-  card I am thinking of".
+- **`required-picker.ts`** searches the pool by name substring, not through the
+  BM25 index: the index answers "what fits this idea", this control answers "find
+  the card I am thinking of". What it collects are _build-defining_ cards — ones
+  the player has already decided on, guaranteed into the loadout — not cards they
+  happen to own. It labels each result with the slot it would fill, since that is
+  fixed by the card (level-1 abilities are starting picks) rather than chosen.
 - **`dom.ts`** is a five-line `h()` helper. Everything sets `textContent`;
   nothing builds markup from strings, because card text and model prose both come
   from outside this codebase.

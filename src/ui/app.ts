@@ -1,5 +1,6 @@
 /**
- * The page: an idea, the cards you hold, and a provider — one call to `advise()`.
+ * The page: an idea, the cards the build is about, and a provider — one call to
+ * `advise()`.
  *
  * Everything expensive happens once. The catalog is 1.6 MB of committed data and
  * the BM25 index over it costs ~54 ms, so both are built at load and kept; a
@@ -13,7 +14,7 @@
  * exists to prevent.
  */
 
-import { loadCatalog, type CatalogFile } from '../data/catalog-data.ts';
+import { loadCatalog } from '../data/catalog-data.ts';
 import { loadSuggestions, type SuggestionFile } from '../data/suggestion-data.ts';
 import { buildIndex, type CardIndex } from '../retrieval/retrieve.ts';
 import { NoCandidatesError, advise } from '../advisor/advise.ts';
@@ -22,7 +23,7 @@ import { LlmError } from '../llm/provider.ts';
 import { createProvider } from '../llm/registry.ts';
 import { LEVEL_CAP, buildTotals } from '../domain/catalog.ts';
 import { renderAdvice } from './advice-view.ts';
-import { createHeldPicker, type HeldPicker } from './held-picker.ts';
+import { createRequiredPicker, type RequiredPicker } from './required-picker.ts';
 import { createSettingsPane } from './settings-pane.ts';
 import { clear, h } from './dom.ts';
 
@@ -45,18 +46,17 @@ export function mountApp(root: HTMLElement): void {
   const message = h('p', { class: 'message', 'aria-live': 'polite' });
   const output = h('div', { class: 'output' });
 
-  let catalog: CatalogFile | null = null;
   let index: CardIndex | null = null;
   let suggestions: SuggestionFile | null = null;
-  let held: HeldPicker | null = null;
+  let required: RequiredPicker | null = null;
   let inFlight: AbortController | null = null;
 
-  const heldSlot = h('div', {}, [h('p', { class: 'note', text: 'Loading the card pool…' })]);
+  const requiredSlot = h('div', {}, [h('p', { class: 'note', text: 'Loading the card pool…' })]);
 
   const form = h('form', { class: 'query' }, [
     h('label', { class: 'field-label', for: 'idea', text: 'Your idea' }),
     ideaInput,
-    heldSlot,
+    requiredSlot,
     h('div', { class: 'row' }, [submit, cancel]),
     message,
   ]);
@@ -91,14 +91,13 @@ export function mountApp(root: HTMLElement): void {
 
   void loadCatalog().then(
     (loaded) => {
-      catalog = loaded;
       index = buildIndex(loaded);
-      held = createHeldPicker(loaded.cards, () => {
+      required = createRequiredPicker(loaded.cards, () => {
         /* nothing to recompute: the query is read on submit */
       });
-      clear(heldSlot);
-      heldSlot.append(
-        held.element,
+      clear(requiredSlot);
+      requiredSlot.append(
+        required.element,
         h('p', {
           class: 'note',
           text:
@@ -109,7 +108,7 @@ export function mountApp(root: HTMLElement): void {
       updateSubmitState();
     },
     (error: unknown) => {
-      clear(heldSlot);
+      clear(requiredSlot);
       say(`The card pool failed to load, so nothing can be recommended: ${String(error)}`, 'error');
     },
   );
@@ -127,7 +126,7 @@ export function mountApp(root: HTMLElement): void {
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (inFlight || !index || !catalog || !held) return;
+    if (inFlight || !index || !required) return;
 
     const config = settings.config();
     if (!config) {
@@ -137,9 +136,9 @@ export function mountApp(root: HTMLElement): void {
     }
 
     const idea = ideaInput.value.trim();
-    const heldIds = held.held();
-    if (!idea && heldIds.length === 0) {
-      say('Describe an idea, or name a card or two you already hold.', 'error');
+    const requiredIds = required.required();
+    if (!idea && requiredIds.length === 0) {
+      say('Describe an idea, or name a card or two the build is built around.', 'error');
       return;
     }
 
@@ -155,11 +154,10 @@ export function mountApp(root: HTMLElement): void {
     );
 
     const currentIndex = index;
-    const currentCatalog = catalog;
 
-    void advise(createProvider(config), currentIndex, currentCatalog, {
+    void advise(createProvider(config), currentIndex, {
       ...(idea ? { idea } : {}),
-      held: heldIds,
+      required: requiredIds,
       ...(suggestions ? { suggestions } : {}),
       signal: controller.signal,
     })

@@ -21,7 +21,7 @@ function card(partial: Partial<CatalogCard> & { spell: number; name: string }): 
 }
 
 function candidate(partial: Partial<Candidate> & { card: CatalogCard }): Candidate {
-  return { score: 1, matchedTerms: [], matchedTags: [], coPick: 0, ...partial };
+  return { score: 1, matchedTerms: [], matchedTags: [], coPick: 0, required: false, ...partial };
 }
 
 const frostNova = card({
@@ -29,6 +29,13 @@ const frostNova = card({
   name: 'Frost Nova',
   description: 'Blasts enemies near the caster for ${$m1*$<mult>} Frost damage for up to $d.',
   tags: ['Ability Type: Instant Cast', 'Crowd Control: Root', 'Ability School: Frost'],
+});
+
+const fireBlast = card({
+  spell: 2136,
+  name: 'Fire Blast',
+  requiredLevel: 1,
+  description: 'Blasts the enemy for $s1 Fire damage.',
 });
 
 const piercingIce = card({
@@ -40,8 +47,15 @@ const piercingIce = card({
 
 const retrieval: RetrievalResult = {
   terms: ['frost'],
+  startingAbilities: [candidate({ card: fireBlast })],
   abilities: [candidate({ card: frostNova, matchedTags: ['Ability School: Frost'] })],
   talents: [candidate({ card: piercingIce })],
+};
+
+/** The same shortlist with Piercing Ice marked build-defining. */
+const withRequired: RetrievalResult = {
+  ...retrieval,
+  talents: [candidate({ card: piercingIce, required: true })],
 };
 
 function userText(messages: readonly { role: string; content: string }[]): string {
@@ -101,14 +115,24 @@ describe('buildPrompt', () => {
     expect(text).toContain('[11151] Piercing Ice');
   });
 
-  it('keeps abilities and talents in separate lists', () => {
+  it('keeps the three slot groups in separate lists', () => {
     const text = userText(buildPrompt({ idea: 'frost', retrieval }));
+    const startingHeading = text.indexOf('Candidate STARTING abilities');
     const abilityHeading = text.indexOf('Candidate ABILITY cards');
     const talentHeading = text.indexOf('Candidate TALENT cards');
-    expect(abilityHeading).toBeGreaterThan(-1);
+    expect(startingHeading).toBeGreaterThan(-1);
+    expect(startingHeading).toBeLessThan(abilityHeading);
+    expect(text.indexOf('[2136] Fire Blast')).toBeGreaterThan(startingHeading);
+    expect(text.indexOf('[2136] Fire Blast')).toBeLessThan(abilityHeading);
     expect(text.indexOf('[122] Frost Nova')).toBeGreaterThan(abilityHeading);
     expect(text.indexOf('[122] Frost Nova')).toBeLessThan(talentHeading);
     expect(text.indexOf('[11151] Piercing Ice')).toBeGreaterThan(talentHeading);
+  });
+
+  it('states that only the starting list may be chosen outright', () => {
+    const system = buildPrompt({ idea: 'frost', retrieval })[0]!.content;
+    expect(system).toContain('STARTING list');
+    expect(system).toMatch(/available at level 1|available there/i);
   });
 
   it('leads with the tags that matched, then fills with the rest', () => {
@@ -127,21 +151,36 @@ describe('buildPrompt', () => {
     expect(text).not.toMatch(/synerg/i);
   });
 
-  it('names held cards and tells the model not to re-recommend them', () => {
-    const text = userText(buildPrompt({ idea: 'frost', held: [piercingIce], retrieval }));
-    expect(text).toContain('[11151] Piercing Ice');
-    expect(text).toMatch(/already holds/);
+  it('states the build-defining cards up front, with the group each belongs to', () => {
+    const text = userText(buildPrompt({ idea: 'frost', retrieval: withRequired }));
+    expect(text).toContain('[11151] Piercing Ice → talentCards');
+    expect(text).toMatch(/must appear in your picks/);
   });
 
-  it('flags the held-only mode, where the ranking is other players, not the idea', () => {
-    const text = userText(buildPrompt({ held: [piercingIce], retrieval }));
+  it('flags a build-defining card inline as well, where the model is reading', () => {
+    const text = userText(buildPrompt({ idea: 'frost', retrieval: withRequired }));
+    // The candidate line, not the summary above it: candidate lines are piped.
+    const line = text.split('\n').find((l) => l.startsWith('- [11151]') && l.includes(' | ')) ?? '';
+    expect(line).toContain('BUILD-DEFINING');
+  });
+
+  it('tells the model to pick a build-defining card even if it disagrees', () => {
+    const system = buildPrompt({ idea: 'frost', retrieval: withRequired })[0]!.content;
+    expect(system).toMatch(/Do not argue that a better card exists/);
+  });
+
+  it('flags the no-idea mode, where the ranking is other players, not the idea', () => {
+    const text = userText(buildPrompt({ retrieval: withRequired }));
     expect(text).toContain('no description');
-    expect(text).toMatch(/ranked purely by/);
+    expect(text).toMatch(/ranked purely/);
   });
 
   it('says "(none)" rather than leaving an empty list to be filled from memory', () => {
     const text = userText(
-      buildPrompt({ idea: 'frost', retrieval: { terms: [], abilities: [], talents: [] } }),
+      buildPrompt({
+        idea: 'frost',
+        retrieval: { terms: [], startingAbilities: [], abilities: [], talents: [] },
+      }),
     );
     expect(text).toContain('(none)');
   });

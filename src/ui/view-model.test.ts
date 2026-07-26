@@ -7,12 +7,12 @@ import {
   cardTitle,
   candidatesById,
   evidenceNotes,
-  familyLabel,
   originLabel,
   problemHeadline,
   searchCards,
   shortlistLine,
   slotCount,
+  slotLabel,
   usageLine,
 } from './view-model.ts';
 
@@ -42,6 +42,7 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
     matchedTerms: [],
     matchedTags: [],
     coPick: 0,
+    required: false,
     ...overrides,
   };
 }
@@ -91,23 +92,34 @@ describe('searchCards', () => {
   });
 });
 
-describe('familyLabel', () => {
-  it('names every slot a card can fill', () => {
-    expect(familyLabel(card())).toBe('ability');
-    expect(familyLabel(card({ families: ['TALENT'] }))).toBe('talent');
-    expect(familyLabel(card({ families: ['DEFAULT', 'TALENT'] }))).toBe('ability / talent');
-    expect(familyLabel(card({ families: ['LUCKY'] }))).toBe('unslottable');
+describe('slotLabel', () => {
+  it('names the slot a card actually fills', () => {
+    expect(slotLabel(card({ requiredLevel: 1 }))).toBe('starting ability');
+    expect(slotLabel(card({ requiredLevel: 20 }))).toBe('ability card');
+    expect(slotLabel(card({ families: ['TALENT'] }))).toBe('talent card');
+    expect(slotLabel(card({ families: ['LUCKY'] }))).toBe('unslottable');
+  });
+
+  it('calls an unknown level a card, since null is not evidence of level 1', () => {
+    expect(slotLabel(card({ requiredLevel: null }))).toBe('ability card');
+  });
+
+  it('names both slots for a card that fills both', () => {
+    expect(slotLabel(card({ families: ['DEFAULT', 'TALENT'], requiredLevel: 1 }))).toBe(
+      'starting ability / talent card',
+    );
   });
 });
 
 describe('candidatesById', () => {
-  it('indexes both families into one lookup', () => {
+  it('indexes all three groups into one lookup', () => {
     const retrieval: RetrievalResult = {
+      startingAbilities: [candidate({ card: card({ spell: 5, requiredLevel: 1 }) })],
       abilities: [candidate({ card: card({ spell: 10 }) })],
       talents: [candidate({ card: card({ spell: 20, families: ['TALENT'] }) })],
       terms: ['frost'],
     };
-    expect([...candidatesById(retrieval).keys()]).toEqual([10, 20]);
+    expect([...candidatesById(retrieval).keys()]).toEqual([5, 10, 20]);
   });
 });
 
@@ -127,11 +139,18 @@ describe('evidenceNotes', () => {
 
   it('says so when the prior alone put a card on the shortlist', () => {
     // score 0 with a non-zero coPick is retrieval's own signal for the
-    // "I hold these, what else?" mode -- nothing in the text matched.
+    // "these are my must-haves, what else?" mode -- nothing in the text matched.
     const notes = evidenceNotes(candidate({ score: 0, coPick: 0.8 }));
     expect(notes).toEqual([
       'shortlisted because it is commonly picked together with cards you hold by Ascension players',
     ]);
+  });
+
+  it("credits a build-defining card to the player, not to retrieval's ranking", () => {
+    const notes = evidenceNotes(
+      candidate({ required: true, matchedTags: ['Ability School: Frost'], coPick: 0.9 }),
+    );
+    expect(notes).toEqual(['you marked this build-defining']);
   });
 
   it('has nothing to say about a card with no recorded evidence', () => {
@@ -166,6 +185,12 @@ describe('problemHeadline', () => {
     );
   });
 
+  it('leads with pinning, the one thing that changed the loadout', () => {
+    const headline = problemHeadline([problem('pinned-required'), problem('unknown-spell')]);
+    expect(headline).toMatch(/^Your build-defining cards were placed/);
+    expect(headline).toContain('1 adjustment');
+  });
+
   it('reports a short group without implying anything was dropped', () => {
     expect(problemHeadline([problem('wrong-count')])).toBe(
       'The model returned fewer picks than there are slots. Nothing was invented to fill them.',
@@ -187,12 +212,26 @@ describe('usageLine', () => {
 
 describe('shortlistLine', () => {
   it('names the terms the shortlist came from', () => {
-    const line = shortlistLine({ abilities: [candidate()], talents: [], terms: ['frost', 'nova'] });
-    expect(line).toBe('1 ability and 0 talent candidates, from search terms "frost", "nova".');
+    const line = shortlistLine({
+      startingAbilities: [candidate()],
+      abilities: [candidate()],
+      talents: [],
+      terms: ['frost', 'nova'],
+    });
+    expect(line).toBe(
+      '1 starting ability, 1 ability card and 0 talent candidates, from search terms "frost", "nova".',
+    );
   });
 
-  it('credits the held cards when the idea carried no terms', () => {
-    const line = shortlistLine({ abilities: [], talents: [candidate()], terms: [] });
-    expect(line).toBe('0 ability and 1 talent candidates, from the cards you already hold.');
+  it('credits the build-defining cards when the idea carried no terms', () => {
+    const line = shortlistLine({
+      startingAbilities: [],
+      abilities: [],
+      talents: [candidate()],
+      terms: [],
+    });
+    expect(line).toBe(
+      '0 starting ability, 0 ability card and 1 talent candidates, from the cards you marked build-defining.',
+    );
   });
 });

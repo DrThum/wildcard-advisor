@@ -17,6 +17,7 @@
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import type { AdviceGroup, AdviceProblem } from '../advisor/response.ts';
+import { isStartingAbility } from '../domain/cards.ts';
 
 /** Full title of a card: "Frostbolt (Rank 3)". */
 export function cardTitle(card: CatalogCard): string {
@@ -59,18 +60,32 @@ export function searchCards(
   return [...prefix.sort(byName), ...contains.sort(byName)].slice(0, limit);
 }
 
-/** Which slots a card can fill, for the held-cards picker to say so. */
-export function familyLabel(card: CatalogCard): string {
+/**
+ * Which slot a card fills, for the picker to say so before the player commits.
+ *
+ * Where a build-defining ability lands is not a choice anyone makes -- it falls
+ * out of the card. An ability available at level 1 is one of the four chosen
+ * outright at prestige; anything else can only be guaranteed by a slotted card
+ * (see `isStartingAbility`). Showing it at pick time is the difference between a
+ * rule the player can see and a placement that looks arbitrary in the result.
+ */
+export function slotLabel(card: CatalogCard): string {
   const parts: string[] = [];
-  if (card.families.includes('DEFAULT')) parts.push('ability');
-  if (card.families.includes('TALENT')) parts.push('talent');
+  if (card.families.includes('DEFAULT')) {
+    parts.push(isStartingAbility(card) ? 'starting ability' : 'ability card');
+  }
+  if (card.families.includes('TALENT')) parts.push('talent card');
   return parts.join(' / ') || 'unslottable';
 }
 
 /** Candidates by spell id, so a pick can be traced back to its evidence. */
 export function candidatesById(retrieval: RetrievalResult): Map<number, Candidate> {
   const map = new Map<number, Candidate>();
-  for (const candidate of [...retrieval.abilities, ...retrieval.talents]) {
+  for (const candidate of [
+    ...retrieval.startingAbilities,
+    ...retrieval.abilities,
+    ...retrieval.talents,
+  ]) {
     map.set(candidate.card.spell, candidate);
   }
   return map;
@@ -81,10 +96,16 @@ export function candidatesById(retrieval: RetrievalResult): Map<number, Candidat
  *
  * `score === 0` with a non-zero `coPick` is retrieval's own signal that the
  * shortlist came from the player-pick prior rather than from text -- the
- * "I hold these, what else?" mode -- and the player should be told, because it
- * is the one case where nothing in their words matched.
+ * "these are my must-haves, what else?" mode -- and the player should be told,
+ * because it is the one case where nothing in their words matched.
+ *
+ * A build-defining card is stated first and on its own. It is on the list
+ * because the player put it there, not because retrieval ranked it, and dressing
+ * the player's own decision up in matched tags would be evidence theatre.
  */
 export function evidenceNotes(candidate: Candidate): string[] {
+  if (candidate.required) return ['you marked this build-defining'];
+
   const notes: string[] = [];
 
   if (candidate.matchedTags.length > 0) {
@@ -125,7 +146,19 @@ export function slotCount(filled: number, slots: number): string {
 export function problemHeadline(problems: readonly AdviceProblem[]): string | null {
   if (problems.length === 0) return null;
 
-  const dropped = problems.filter((p) => p.kind !== 'wrong-count').length;
+  // Pinning leads when it happened: it is the only entry that changed the
+  // loadout rather than trimming it, so the player has to read it as a
+  // correction they caused and not as the model misbehaving.
+  const pinned = problems.filter((p) => p.kind === 'pinned-required').length;
+  if (pinned > 0) {
+    return `Your build-defining cards were placed into the loadout: ${String(pinned)} adjustment${
+      pinned === 1 ? '' : 's'
+    } to what the model returned.`;
+  }
+
+  const dropped = problems.filter(
+    (p) => p.kind !== 'wrong-count' && p.kind !== 'over-subscribed',
+  ).length;
   if (dropped === 0) {
     return 'The model returned fewer picks than there are slots. Nothing was invented to fill them.';
   }
@@ -142,10 +175,13 @@ export function usageLine(
 }
 
 export function shortlistLine(retrieval: RetrievalResult): string {
-  const { abilities, talents, terms } = retrieval;
+  const { startingAbilities, abilities, talents, terms } = retrieval;
   const from =
     terms.length > 0
       ? `search terms ${terms.map((t) => `"${t}"`).join(', ')}`
-      : 'the cards you already hold';
-  return `${String(abilities.length)} ability and ${String(talents.length)} talent candidates, from ${from}.`;
+      : 'the cards you marked build-defining';
+  return (
+    `${String(startingAbilities.length)} starting ability, ${String(abilities.length)} ability ` +
+    `card and ${String(talents.length)} talent candidates, from ${from}.`
+  );
 }

@@ -31,13 +31,20 @@
  *
  * **Class.** The game is classless; `class` is origin flavour. A query that
  * mentions "mage" ranks mage-flavoured cards higher -- that is the player's own
- * theme talking -- but nothing is ever excluded for its class. The only
- * structural narrowing is by card family, because ability and talent cards go
- * in separate slots and the loadout needs both lists.
+ * theme talking -- but nothing is ever excluded for its class.
+ *
+ * The only structural narrowing is into the three groups the loadout is made
+ * of, because they are genuinely different slots: talents cannot fill ability
+ * slots, and an ability that is not available at level 1 cannot be one of the
+ * four chosen outright (see `isStartingAbility`). Each group needs its own
+ * ranked list, or the group with the smallest pool comes back empty -- only 82
+ * of 1,311 ability cards are level-1 available, so a single text-ranked ability
+ * list would usually contain no legal starting pick at all.
  */
 
 import type { CatalogCard, CatalogFile } from '../data/catalog-data.ts';
 import { coPickBoost, type SuggestionFile } from '../data/suggestion-data.ts';
+import { isStartingAbility } from '../domain/cards.ts';
 import { tokenize } from './text.ts';
 
 /**
@@ -134,9 +141,18 @@ function idf(df: number, total: number): number {
 export interface RetrievalQuery {
   /** The player's own words. May be empty if they only supplied cards. */
   readonly idea?: string;
-  /** Spells the player already holds. Excluded from results, and used as the co-pick source. */
-  readonly held?: readonly number[];
-  /** Candidates per family. A few dozen is the point of this module. */
+  /**
+   * Build-defining spells: cards the player has decided the build is about.
+   *
+   * These are guaranteed a place in their group's shortlist whatever they score,
+   * because the loadout has to end up containing them -- a shortlist that omits
+   * one makes it unpickable, and `parseAdvice` could then only report the
+   * omission rather than fix it. They are also the co-pick source, which is what
+   * makes "these are my must-haves, what goes with them?" a query with no idea
+   * typed at all.
+   */
+  readonly required?: readonly number[];
+  /** Candidates per group. A few dozen is the point of this module. */
   readonly limit?: number;
   /** Optional player-pick prior. Omitted means text scoring alone. */
   readonly suggestions?: SuggestionFile;
@@ -144,7 +160,7 @@ export interface RetrievalQuery {
 
 export interface Candidate {
   readonly card: CatalogCard;
-  /** 0..1 within its family, top text hit = 1 before the co-pick tie-break. */
+  /** 0..1 within its group, top text hit = 1 before the co-pick tie-break. */
   readonly score: number;
   /** Query terms this card actually matched -- the evidence for the shortlist. */
   readonly matchedTerms: readonly string[];
@@ -152,9 +168,14 @@ export interface Candidate {
   readonly matchedTags: readonly string[];
   /** The co-pick prior's contribution, 0..1 before weighting. */
   readonly coPick: number;
+  /** The player marked this build-defining. It must survive into the loadout. */
+  readonly required: boolean;
 }
 
 export interface RetrievalResult {
+  /** Abilities available at level 1: the only legal candidates to choose outright. */
+  readonly startingAbilities: readonly Candidate[];
+  /** Abilities that are not level-1 available, so they can only be slotted as cards. */
   readonly abilities: readonly Candidate[];
   readonly talents: readonly Candidate[];
   /** Terms the query reduced to. Empty means the idea carried no usable signal. */
@@ -169,9 +190,14 @@ interface Scored {
   readonly coPick: number;
   readonly matchedTerms: string[];
   readonly matchedTags: string[];
+  readonly required: boolean;
 }
 
-function scoreDoc(index: CardIndex, doc: Doc, terms: readonly string[]): Omit<Scored, 'coPick'> {
+function scoreDoc(
+  index: CardIndex,
+  doc: Doc,
+  terms: readonly string[],
+): Omit<Scored, 'coPick' | 'required'> {
   let text = 0;
   const matchedTerms: string[] = [];
   const matchedTags = new Set<string>();
@@ -191,63 +217,84 @@ function scoreDoc(index: CardIndex, doc: Doc, terms: readonly string[]): Omit<Sc
 }
 
 /**
- * Ranks the pool against the player's idea and what they already hold.
+ * Ranks the pool against the player's idea and their build-defining cards.
  *
  * Two query modes, both legitimate:
  *
  * - **With an idea**, text scoring decides the shortlist and the co-pick prior
  *   only reorders within it.
- * - **With held cards but no usable idea** ("I have these, what else?"), there
- *   is no text to score, so the co-pick prior *is* the ranking. That is the one
- *   place it drives rather than nudges, and it is stated in the result via a
- *   zero `score` with a non-zero `coPick`, so a caller can caveat it honestly.
+ * - **With build-defining cards but no usable idea** ("these are my must-haves,
+ *   what goes with them?"), there is no text to score, so the co-pick prior *is*
+ *   the ranking. That is the one place it drives rather than nudges, and it is
+ *   stated in the result via a zero `score` with a non-zero `coPick`, so a
+ *   caller can caveat it honestly.
  *
  * With neither, it returns nothing rather than an arbitrary slice of the
  * catalog -- a shortlist with no reason behind it is worse than no shortlist.
+ *
+ * Build-defining cards bypass both filters and are ranked first in their group.
+ * They are the one thing here that is not a ranking judgement: the player has
+ * already decided, and retrieval's job is to make sure the decision is
+ * expressible downstream.
  */
 export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResult {
   const terms = [...new Set(tokenize(query.idea ?? ''))];
-  const held = query.held ?? [];
-  const heldSet = new Set(held);
+  const required = query.required ?? [];
+  const requiredSet = new Set(required);
   const limit = query.limit ?? DEFAULT_LIMIT;
 
+  const startingAbilities: Scored[] = [];
   const abilities: Scored[] = [];
   const talents: Scored[] = [];
 
   for (const doc of index.docs) {
     const card = doc.card;
-    if (heldSet.has(card.spell)) continue;
 
     const isAbility = card.families.includes('DEFAULT');
     const isTalent = card.families.includes('TALENT');
     if (!isAbility && !isTalent) continue; // LUCKY-only: not slottable
 
+    const isRequired = requiredSet.has(card.spell);
     const scored = scoreDoc(index, doc, terms);
-    const coPick = query.suggestions ? coPickBoost(query.suggestions, held, card.spell) : 0;
+    // A card cannot be evidence for itself, and `required` is the co-pick source.
+    const coPick =
+      query.suggestions && !isRequired ? coPickBoost(query.suggestions, required, card.spell) : 0;
 
     // With an idea to go on, the text decides membership and the prior only
     // reorders: a card the query never matched must not ride in on co-picks.
-    // Without one, the prior is all there is, so it selects.
-    if (terms.length > 0 ? scored.text === 0 : coPick === 0) continue;
+    // Without one, the prior is all there is, so it selects. A build-defining
+    // card skips the question entirely -- it is in by the player's decision.
+    if (!isRequired && (terms.length > 0 ? scored.text === 0 : coPick === 0)) continue;
 
-    (isAbility ? abilities : talents).push({ ...scored, coPick });
+    const entry = { ...scored, coPick, required: isRequired };
+    if (!isAbility) talents.push(entry);
+    else if (isStartingAbility(card)) startingAbilities.push(entry);
+    else abilities.push(entry);
   }
 
   return {
     terms,
+    startingAbilities: rank(startingAbilities, limit),
     abilities: rank(abilities, limit),
     talents: rank(talents, limit),
   };
 }
 
 /**
- * Normalises text scores within a family and applies the co-pick tie-break.
+ * Normalises text scores within a group and applies the co-pick tie-break.
  *
- * Per-family normalisation because the two lists are chosen independently for
+ * Per-group normalisation because the three lists are chosen independently for
  * separate slots; a raw BM25 score is only meaningful relative to its own pool.
+ *
+ * Build-defining cards sort above everything and are never cut by `limit`. A
+ * limit that would drop one is raised instead of honoured: `limit` exists to
+ * keep the prompt affordable, and paying for a few more lines is strictly better
+ * than shipping a shortlist that cannot express what the player asked for.
  */
 function rank(scored: readonly Scored[], limit: number): Candidate[] {
   const top = scored.reduce((max, s) => Math.max(max, s.text), 0);
+  const requiredCount = scored.filter((s) => s.required).length;
+
   return scored
     .map((s) => ({
       card: s.doc.card,
@@ -255,7 +302,12 @@ function rank(scored: readonly Scored[], limit: number): Candidate[] {
       matchedTerms: s.matchedTerms,
       matchedTags: s.matchedTags,
       coPick: s.coPick,
+      required: s.required,
     }))
-    .sort((a, b) => b.score + CO_PICK_WEIGHT * b.coPick - (a.score + CO_PICK_WEIGHT * a.coPick))
-    .slice(0, limit);
+    .sort(
+      (a, b) =>
+        Number(b.required) - Number(a.required) ||
+        b.score + CO_PICK_WEIGHT * b.coPick - (a.score + CO_PICK_WEIGHT * a.coPick),
+    )
+    .slice(0, Math.max(limit, requiredCount));
 }

@@ -64,6 +64,13 @@ const CARDS: CatalogCard[] = [
     tags: ['Ability School: Fire'],
   }),
   card({
+    spell: 8,
+    name: 'Searing Touch',
+    description: 'A touch that scorches the target.',
+    requiredLevel: 1,
+    tags: ['Ability School: Fire'],
+  }),
+  card({
     spell: 7,
     name: 'Cloudburst Totem',
     description: 'A removed feature that no player can slot.',
@@ -104,6 +111,19 @@ describe('retrieve', () => {
     expect(names(abilities)).toEqual(['Frost Nova', 'Frostbolt']);
   });
 
+  it('separates level-1 abilities out, since only they can be chosen outright', () => {
+    const { startingAbilities, abilities } = retrieve(index, { idea: 'fire' });
+    expect(names(startingAbilities)).toEqual(['Searing Touch']);
+    expect(names(abilities)).toEqual(['Fireball']);
+  });
+
+  it('treats an unknown required level as not startable, never as level 1', () => {
+    // Frost Nova has requiredLevel null: no advancement entry, not a level-1
+    // guarantee. Reading null as unrestricted is the failure this guards.
+    const { startingAbilities } = retrieve(index, { idea: 'freeze' });
+    expect(names(startingAbilities)).toEqual([]);
+  });
+
   it('separates abilities from talents, since they fill different slots', () => {
     const { abilities, talents } = retrieve(index, { idea: 'fire' });
     expect(names(abilities)).toEqual(['Fireball']);
@@ -135,9 +155,24 @@ describe('retrieve', () => {
     expect(talents[0]!.score).toBe(1);
   });
 
-  it('excludes what the player already holds', () => {
-    const { abilities } = retrieve(index, { idea: 'frost', held: [1] });
-    expect(names(abilities)).toEqual(['Frostbolt']);
+  it('keeps a build-defining card and ranks it first', () => {
+    // Frostbolt outscores nothing here on 'shadow'; it is in because the player
+    // said so, and it leads because the player's decision outranks the ranking.
+    const { abilities } = retrieve(index, { idea: 'shadow', required: [2] });
+    expect(names(abilities)).toEqual(['Frostbolt', 'Shadow Word: Pain']);
+    expect(abilities[0]!.required).toBe(true);
+    expect(abilities[0]!.score).toBe(0);
+  });
+
+  it('never lets the limit cut a build-defining card', () => {
+    const { abilities } = retrieve(index, { idea: 'frost', required: [4], limit: 1 });
+    expect(names(abilities)).toContain('Shadow Word: Pain');
+  });
+
+  it('routes a build-defining talent to the talent list', () => {
+    const { abilities, talents } = retrieve(index, { idea: 'fire', required: [5] });
+    expect(names(talents)).toContain('Piercing Ice');
+    expect(names(abilities)).not.toContain('Piercing Ice');
   });
 
   it('honours the limit per family', () => {
@@ -152,31 +187,37 @@ describe('retrieve and the player-pick prior', () => {
     // about shadow: co-picks break ties, they do not select.
     const { abilities } = retrieve(index, {
       idea: 'shadow',
-      held: [2],
+      required: [2],
       suggestions,
     });
-    expect(names(abilities)).toEqual(['Shadow Word: Pain']);
+    // Frostbolt itself is present only because it is build-defining.
+    expect(names(abilities)).toEqual(['Frostbolt', 'Shadow Word: Pain']);
+    expect(names(abilities)).not.toContain('Fireball');
   });
 
   it('breaks a tie between cards the text likes equally', () => {
     const plain = retrieve(index, { idea: 'frost' });
-    const withPrior = retrieve(index, { idea: 'frost', suggestions, held: [2] });
-    // Both orderings are legal on text alone; the prior must decide, and the
-    // co-picked card must carry visible evidence for it.
-    expect(withPrior.abilities[0]!.card.name).toBe('Frost Nova');
-    expect(withPrior.abilities[0]!.coPick).toBe(1);
+    const withPrior = retrieve(index, { idea: 'frost', suggestions, required: [2] });
+    // Frostbolt leads because it is build-defining, not because it scored. Of
+    // what remains, both orderings are legal on text alone, so the prior must
+    // decide -- and the co-picked card must carry visible evidence for it.
+    const ranked = withPrior.abilities.filter((c) => !c.required);
+    expect(ranked[0]!.card.name).toBe('Frost Nova');
+    expect(ranked[0]!.coPick).toBe(1);
     expect(plain.abilities.map((c) => c.coPick)).toEqual([0, 0]);
   });
 
   it('ranks on the prior alone when the player supplies cards but no idea', () => {
-    const { abilities } = retrieve(index, { held: [2], suggestions });
-    // Ranked by co-pick, and flagged as such: no text score behind any of it.
-    expect(names(abilities)).toEqual(['Frost Nova', 'Fireball']);
+    const { abilities } = retrieve(index, { required: [2], suggestions });
+    // The must-have leads, then co-pick order, and nothing has a text score.
+    expect(names(abilities)).toEqual(['Frostbolt', 'Frost Nova', 'Fireball']);
     expect(abilities.every((c) => c.score === 0)).toBe(true);
-    expect(abilities[0]!.coPick).toBe(1);
+    // The must-have is not evidence for itself, so it carries no co-pick.
+    expect(abilities[0]!.coPick).toBe(0);
+    expect(abilities[1]!.coPick).toBe(1);
   });
 
-  it('returns nothing when there is neither an idea nor anything held', () => {
+  it('returns nothing when there is neither an idea nor a build-defining card', () => {
     expect(retrieve(index, { suggestions })).toMatchObject({ abilities: [], talents: [] });
   });
 

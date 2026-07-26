@@ -1,10 +1,12 @@
 /**
- * "Cards I already hold" — the second half of a query.
+ * "Cards this build is about" — the second half of a query.
  *
- * Two things depend on it: held cards are excluded from the shortlist (there is
- * no point guaranteeing what the character already has), and they are the source
- * spells for the player-pick prior, which is what makes "I hold these, what
- * else?" a usable query with no idea typed at all.
+ * These are not cards the player owns; they are the ones they have already
+ * decided on, and the loadout has to come back containing them. Three things
+ * depend on that: retrieval guarantees them a place in the shortlist whatever
+ * they score, `parseAdvice` pins any the model drops, and they are the source
+ * spells for the player-pick prior — which is what makes "these are my
+ * must-haves, what goes with them?" a usable query with no idea typed at all.
  *
  * Search is a plain name substring match rather than the BM25 index. The index
  * answers "what fits this idea"; this control answers "find the card I am
@@ -14,29 +16,32 @@
 
 import type { CatalogCard } from '../data/catalog-data.ts';
 import { clear, h } from './dom.ts';
-import { cardTitle, familyLabel, originLabel, searchCards } from './view-model.ts';
+import { cardTitle, originLabel, searchCards, slotLabel } from './view-model.ts';
 
-export interface HeldPicker {
+export interface RequiredPicker {
   readonly element: HTMLElement;
-  held(): number[];
+  required(): number[];
 }
 
-export function createHeldPicker(cards: readonly CatalogCard[], onChange: () => void): HeldPicker {
-  const held = new Map<number, CatalogCard>();
+export function createRequiredPicker(
+  cards: readonly CatalogCard[],
+  onChange: () => void,
+): RequiredPicker {
+  const chosen = new Map<number, CatalogCard>();
 
   const input = h('input', {
-    id: 'held-search',
+    id: 'required-search',
     class: 'field',
     type: 'search',
     autocomplete: 'off',
     placeholder: 'Search the card pool by name…',
   });
-  const results = h('ul', { class: 'held-results', hidden: true });
+  const results = h('ul', { class: 'required-results', hidden: true });
   const chips = h('ul', { class: 'chips' });
 
   function renderChips(): void {
     clear(chips);
-    for (const card of held.values()) {
+    for (const card of chosen.values()) {
       const remove = h('button', {
         type: 'button',
         class: 'chip-remove',
@@ -44,17 +49,17 @@ export function createHeldPicker(cards: readonly CatalogCard[], onChange: () => 
         'aria-label': `Remove ${card.name}`,
       });
       remove.addEventListener('click', () => {
-        held.delete(card.spell);
+        chosen.delete(card.spell);
         renderChips();
         onChange();
       });
       chips.append(h('li', { class: 'chip' }, [h('span', { text: cardTitle(card) }), remove]));
     }
-    chips.hidden = held.size === 0;
+    chips.hidden = chosen.size === 0;
   }
 
   function renderResults(): void {
-    const matches = searchCards(cards, input.value).filter((c) => !held.has(c.spell));
+    const matches = searchCards(cards, input.value).filter((c) => !chosen.has(c.spell));
     clear(results);
     results.hidden = matches.length === 0;
 
@@ -64,11 +69,11 @@ export function createHeldPicker(cards: readonly CatalogCard[], onChange: () => 
         h('span', { class: 'result-name', text: cardTitle(card) }),
         h('span', {
           class: 'result-meta',
-          text: origin ? `${familyLabel(card)} · ${origin}` : familyLabel(card),
+          text: origin ? `${slotLabel(card)} · ${origin}` : slotLabel(card),
         }),
       ]);
       button.addEventListener('click', () => {
-        held.set(card.spell, card);
+        chosen.set(card.spell, card);
         input.value = '';
         renderResults();
         renderChips();
@@ -93,12 +98,18 @@ export function createHeldPicker(cards: readonly CatalogCard[], onChange: () => 
   renderChips();
 
   return {
-    element: h('div', { class: 'held-picker' }, [
-      h('label', { class: 'field-label', for: 'held-search', text: 'Cards you already hold' }),
+    element: h('div', { class: 'required-picker' }, [
+      h('label', { class: 'field-label', for: 'required-search', text: 'Build-defining cards' }),
+      h('p', {
+        class: 'note',
+        text:
+          'Abilities and talents you already know you want. Every one of these ends up in the ' +
+          'loadout, and the rest is chosen around them.',
+      }),
       input,
       results,
       chips,
     ]),
-    held: () => [...held.keys()],
+    required: () => [...chosen.keys()],
   };
 }

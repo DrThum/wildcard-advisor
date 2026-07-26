@@ -30,7 +30,12 @@ const CATALOG: CatalogFile = {
   sourceModifiedAt: '2026-07-25T00:00:00.000Z',
   counts: {},
   cards: [
-    card({ spell: 1, name: 'Frost Nova', description: 'Freezes enemies in place.' }),
+    card({
+      spell: 1,
+      name: 'Frost Nova',
+      description: 'Freezes enemies in place.',
+      requiredLevel: 1,
+    }),
     card({ spell: 2, name: 'Frostbolt', description: 'Launches a bolt of frost.' }),
     card({ spell: 3, name: 'Fireball', description: 'Hurls a fiery ball.' }),
     card({
@@ -85,50 +90,60 @@ const REPLY = JSON.stringify({
 describe('advise', () => {
   it('runs retrieval, prompts, and returns resolved picks', async () => {
     const provider = fakeProvider(REPLY);
-    const result = await advise(provider, INDEX, CATALOG, { idea: 'frost' });
+    const result = await advise(provider, INDEX, { idea: 'frost' });
 
     expect(result.advice.startingAbilities[0]!.card.name).toBe('Frost Nova');
     expect(result.advice.talentCards[0]!.card.name).toBe('Piercing Ice');
     expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5 });
     expect(result.retrieval.abilities.length).toBeGreaterThan(0);
+    expect(result.retrieval.startingAbilities.map((c) => c.card.name)).toEqual(['Frost Nova']);
   });
 
   it('only ever shows the model the shortlist', async () => {
     const provider = fakeProvider(REPLY);
-    await advise(provider, INDEX, CATALOG, { idea: 'frost' });
+    await advise(provider, INDEX, { idea: 'frost' });
 
     const user = provider.requests[0]!.messages.find((m) => m.role === 'user')?.content ?? '';
     expect(user).toContain('Frost Nova');
     expect(user).not.toContain('Fireball'); // off-theme: never offered, so never recommendable
   });
 
-  it('names the cards the player already holds', async () => {
+  it('names the build-defining cards and the group each must go in', async () => {
     const provider = fakeProvider(REPLY);
-    await advise(provider, INDEX, CATALOG, { idea: 'frost', held: [1] });
+    await advise(provider, INDEX, { idea: 'frost', required: [1] });
 
     const user = provider.requests[0]!.messages.find((m) => m.role === 'user')?.content ?? '';
-    expect(user).toMatch(/already holds[\s\S]*\[1\] Frost Nova/);
+    expect(user).toMatch(/BUILD-DEFINING[\s\S]*\[1\] Frost Nova → startingAbilities/);
   });
 
-  it('ignores a held id the catalog does not know', async () => {
+  it('ignores a build-defining id the catalog does not know', async () => {
     const provider = fakeProvider(REPLY);
     await expect(
-      advise(provider, INDEX, CATALOG, { idea: 'frost', held: [999999] }),
+      advise(provider, INDEX, { idea: 'frost', required: [999999] }),
     ).resolves.toBeDefined();
+  });
+
+  it('gets a build-defining card into the loadout even when the model omits it', async () => {
+    // The reply below never mentions Piercing Ice; it must come back anyway.
+    const provider = fakeProvider(REPLY);
+    const result = await advise(provider, INDEX, { idea: 'frost', required: [11] });
+
+    const pinned = result.advice.talentCards.find((p) => p.card.name === 'Blood Craze');
+    expect(pinned?.pinned).toBe(true);
   });
 
   it('refuses to spend a call when nothing matched', async () => {
     const provider = fakeProvider(REPLY);
-    await expect(
-      advise(provider, INDEX, CATALOG, { idea: 'zzzzqqq nonexistent' }),
-    ).rejects.toBeInstanceOf(NoCandidatesError);
+    await expect(advise(provider, INDEX, { idea: 'zzzzqqq nonexistent' })).rejects.toBeInstanceOf(
+      NoCandidatesError,
+    );
     expect(provider.requests).toHaveLength(0);
   });
 
   it('passes the abort signal through to the provider', async () => {
     const provider = fakeProvider(REPLY);
     const controller = new AbortController();
-    await advise(provider, INDEX, CATALOG, { idea: 'frost', signal: controller.signal });
+    await advise(provider, INDEX, { idea: 'frost', signal: controller.signal });
     expect(provider.requests[0]!.signal).toBe(controller.signal);
   });
 });

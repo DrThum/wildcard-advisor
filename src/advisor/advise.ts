@@ -10,7 +10,6 @@
  * report, or forward the prompt or the key anywhere else.
  */
 
-import type { CatalogCard, CatalogFile } from '../data/catalog-data.ts';
 import type { LlmProvider } from '../llm/provider.ts';
 import type { SuggestionFile } from '../data/suggestion-data.ts';
 import { retrieve, type CardIndex, type RetrievalResult } from '../retrieval/retrieve.ts';
@@ -28,15 +27,21 @@ import { parseAdvice, type Advice } from './response.ts';
 const TEMPERATURE = 0.3;
 
 /**
- * Enough for 16 picks with a sentence each, a summary and caveats, with room to
- * spare. A truncated reply is unparseable JSON, so the budget errs high.
+ * Sixteen picks with a sentence each, plus a summary and caveats, is comfortably
+ * under 1,000 tokens. The budget is four times that because a truncated reply is
+ * unparseable JSON, and because `reasoning: 'off'` below is a request the
+ * provider may ignore — when it does, the thinking is charged to this same
+ * budget and can swallow all of it before the answer starts.
  */
-const MAX_OUTPUT_TOKENS = 2000;
+const MAX_OUTPUT_TOKENS = 4000;
 
 export interface AdviseOptions {
   readonly idea?: string;
-  /** Spell ids the player already holds. */
-  readonly held?: readonly number[];
+  /**
+   * Spell ids the player marked build-defining. Guaranteed into the shortlist by
+   * retrieval and into the loadout by `parseAdvice`.
+   */
+  readonly required?: readonly number[];
   /** Candidates per family. Defaults to the retrieval module's own default. */
   readonly limit?: number;
   readonly suggestions?: SuggestionFile;
@@ -56,30 +61,30 @@ export class NoCandidatesError extends Error {}
 export async function advise(
   provider: LlmProvider,
   index: CardIndex,
-  catalog: CatalogFile,
   options: AdviseOptions,
 ): Promise<AdviceResult> {
-  const held = options.held ?? [];
-
   const retrieval = retrieve(index, {
     ...(options.idea !== undefined ? { idea: options.idea } : {}),
-    held,
+    required: options.required ?? [],
     ...(options.limit !== undefined ? { limit: options.limit } : {}),
     ...(options.suggestions ? { suggestions: options.suggestions } : {}),
   });
 
   // Spending the player's tokens on an empty list would produce a confident
   // answer about nothing, which is the one thing this app must not do.
-  if (retrieval.abilities.length === 0 && retrieval.talents.length === 0) {
+  if (
+    retrieval.startingAbilities.length === 0 &&
+    retrieval.abilities.length === 0 &&
+    retrieval.talents.length === 0
+  ) {
     throw new NoCandidatesError(
       'Nothing in the card pool matched that. Try naming a playstyle, a school of magic, ' +
-        'or a card you already hold.',
+        'or a card the build is built around.',
     );
   }
 
   const messages = buildPrompt({
     ...(options.idea !== undefined ? { idea: options.idea } : {}),
-    held: resolveHeld(catalog, held),
     retrieval,
   });
 
@@ -87,21 +92,12 @@ export async function advise(
     messages,
     temperature: TEMPERATURE,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
+    // The work is picking from a list that retrieval already ranked, and the
+    // reply is checked structurally afterwards, so long deliberation buys little
+    // here and costs the player tokens they pay for.
+    reasoning: 'off',
     ...(options.signal ? { signal: options.signal } : {}),
   });
 
   return { advice: parseAdvice(response.text, retrieval), retrieval, usage: response.usage };
-}
-
-/**
- * Held ids to cards, dropping ids the catalog does not know.
- *
- * A silent drop is right here: the ids come from the player's own selection, so
- * an unknown one means stale state (a previous season, a hand-typed id), and
- * naming a card we cannot describe would put an unverifiable name in the prompt.
- */
-function resolveHeld(catalog: CatalogFile, held: readonly number[]): CatalogCard[] {
-  if (held.length === 0) return [];
-  const wanted = new Set(held);
-  return catalog.cards.filter((c) => wanted.has(c.spell));
 }

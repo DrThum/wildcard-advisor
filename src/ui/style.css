@@ -186,13 +186,13 @@ button.ghost {
 
 /* Held-cards picker */
 
-.held-picker {
+.required-picker {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
 }
 
-.held-results,
+.required-results,
 .chips,
 .picks,
 .problems ul,
@@ -202,14 +202,14 @@ button.ghost {
   padding: 0;
 }
 
-.held-results {
+.required-results {
   border: 1px solid var(--line);
   border-radius: 0.4rem;
   max-height: 15rem;
   overflow-y: auto;
 }
 
-.held-results button.result {
+.required-results button.result {
   width: 100%;
   border: 0;
   border-radius: 0;
@@ -220,7 +220,7 @@ button.ghost {
   gap: 1rem;
 }
 
-.held-results button.result:hover {
+.required-results button.result:hover {
   background: var(--panel-2);
 }
 

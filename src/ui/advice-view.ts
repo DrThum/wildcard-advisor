@@ -50,7 +50,9 @@ const SLOTS: Readonly<Record<AdviceGroup, number>> = {
 };
 
 const GROUP_NOTES: Readonly<Record<AdviceGroup, string>> = {
-  startingAbilities: 'Chosen outright at prestige, before the run starts.',
+  startingAbilities:
+    'Chosen outright at prestige, before the run starts. Only abilities available at level 1 ' +
+    'can go here — a prestige restarts the character there.',
   abilityCards:
     'Slotted cards that guarantee these abilities during the run, in priority order. ' +
     'Three normal and three golden slots hold the same spells — golden is only rarer to own, ' +
@@ -134,10 +136,19 @@ function renderPick(pick: AdvicePick, candidate: Candidate | undefined): HTMLEle
   return h('li', { class: 'pick', 'data-spell': String(pick.card.spell) }, [
     h('div', { class: 'pick-head' }, [
       h('span', { class: 'pick-name', text: cardTitle(pick.card) }),
+      // Labelled, because a pinned card is the player's decision rather than
+      // advice, and it carries no reasoning the model actually wrote.
+      pick.pinned ? h('span', { class: 'pick-pinned', text: 'build-defining' }) : null,
       // Origin flavour, never a restriction: any character can slot any card.
       origin ? h('span', { class: 'pick-origin', text: origin }) : null,
     ]),
     pick.why ? h('p', { class: 'pick-why', text: pick.why }) : null,
+    pick.pinned
+      ? h('p', {
+          class: 'pick-why',
+          text: 'You marked this build-defining, and the model left it out, so it was placed here.',
+        })
+      : null,
     h('p', { class: 'pick-desc', text: describe(pick.card.description) }),
     notes.length > 0 ? h('p', { class: 'pick-evidence', text: notes.join(' · ') }) : null,
   ]);
@@ -156,7 +167,8 @@ function renderShortlist(result: AdviceResult): HTMLElement {
         'dropped rather than shown.',
     }),
     h('div', { class: 'shortlist-columns' }, [
-      renderCandidateList('Abilities', retrieval.abilities),
+      renderCandidateList('Starting abilities', retrieval.startingAbilities),
+      renderCandidateList('Ability cards', retrieval.abilities),
       renderCandidateList('Talents', retrieval.talents),
     ]),
   ]);

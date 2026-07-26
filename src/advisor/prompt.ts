@@ -24,6 +24,22 @@
  * talent cards in priority order and is told the split is scarcity, because
  * inventing a reason for a golden slot would be inventing a mechanic.
  *
+ * ## The two ability groups are different pools, not one list used twice
+ *
+ * A prestige restarts the character at level 1, so the 4 abilities chosen
+ * outright can only be ones available there. Retrieval already separates them
+ * (see `isStartingAbility`), and the model is given the two lists separately
+ * rather than one list plus a rule to apply -- a rule it can only follow by
+ * reading a level it was never shown. Making the pools structural means a start
+ * the game would refuse is not expressible in the reply at all.
+ *
+ * ## Build-defining cards are stated as a constraint, not a preference
+ *
+ * The player marks cards the build is *about*. Those are non-negotiable, and
+ * `advise()` pins any the model drops, so asking for them here is about getting
+ * a coherent build reasoned *around* them rather than about enforcement. The
+ * enforcement is structural, because a prompt cannot guarantee anything.
+ *
  * ## Ids, not names, and both
  *
  * Picks are made by spell id: names are not unique in `Spell.dbc` (up to nine
@@ -33,10 +49,9 @@
  * memory instead of reading the list.
  */
 
-import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import type { ChatMessage } from '../llm/provider.ts';
-import { SLOTS } from '../domain/cards.ts';
+import { SLOTS, STARTING_ABILITY_LEVEL } from '../domain/cards.ts';
 
 /** Starting abilities chosen outright at prestige, before levelling. */
 export const STARTING_ABILITIES = 4;
@@ -62,10 +77,27 @@ const TAG_LIMIT = 6;
 export interface AdviceRequest {
   /** The player's own words. May be empty when they only supplied cards. */
   readonly idea?: string;
-  /** Cards the player already holds, resolved so the prompt can name them. */
-  readonly held?: readonly CatalogCard[];
-  /** The shortlist. Nothing outside it can be recommended. */
+  /**
+   * The shortlist. Nothing outside it can be recommended, and the
+   * build-defining cards are read back off it rather than passed separately --
+   * one source of truth means the prompt cannot name a must-have the model was
+   * never offered.
+   */
   readonly retrieval: RetrievalResult;
+}
+
+/** The build-defining cards, in the group each one has to be picked into. */
+function requiredByGroup(retrieval: RetrievalResult): {
+  startingAbilities: readonly Candidate[];
+  abilities: readonly Candidate[];
+  talents: readonly Candidate[];
+} {
+  const only = (cs: readonly Candidate[]) => cs.filter((c) => c.required);
+  return {
+    startingAbilities: only(retrieval.startingAbilities),
+    abilities: only(retrieval.abilities),
+    talents: only(retrieval.talents),
+  };
 }
 
 /**
@@ -115,6 +147,7 @@ function renderCandidate(candidate: Candidate): string {
   ].slice(0, TAG_LIMIT);
 
   const parts = [`[${card.spell}] ${card.name}`];
+  if (candidate.required) parts.push('BUILD-DEFINING — must be picked');
   if (card.rank) parts.push(card.rank);
   if (tags.length > 0) parts.push(tags.join(', '));
   const description = describeForPrompt(card.description);
@@ -158,6 +191,11 @@ function systemPrompt(): string {
     `  ${String(ABILITY_CARD_PICKS)} ability cards and ${String(TALENT_CARD_PICKS)} talent cards.`,
     '- Ability slots and talent slots are separate; a talent can never fill an',
     '  ability slot or the reverse.',
+    `- A prestige restarts the character at level ${String(STARTING_ABILITY_LEVEL)}, so an ability can only be`,
+    '  chosen outright if it is available there. The candidate lists below are',
+    '  already split accordingly: starting abilities come from the STARTING list and',
+    '  nowhere else, and the ABILITY CARD list holds abilities that can only be',
+    '  reached by a slotted card or a level grant. Never move a card between them.',
     '- Each of those slot groups is split into normal and golden copies. Golden is a',
     '  scarcity tier only — the same spell, the same guarantee, a rarer card. So',
     '  order your picks by importance and do not claim a golden slot is stronger.',
@@ -169,6 +207,11 @@ function systemPrompt(): string {
     '  server with custom and renamed spells, and an unlisted name will be rejected.',
     '- If the lists cannot fill a group, return fewer picks and say why. A short',
     '  honest loadout beats a padded one.',
+    '- Cards marked BUILD-DEFINING are the player’s own decision, not a',
+    '  suggestion. Every one must appear in your picks, in the group it is listed',
+    '  under. Build the rest of the loadout around them and explain how the other',
+    '  picks support them. Do not argue that a better card exists — if one does,',
+    '  say so in the caveats and pick the build-defining card anyway.',
     '- Justify picks from the text you were given: the card descriptions and',
     "  Ascension's own tags. Do not assert an interaction between two spells unless",
     '  both descriptions state it. If cards are marked "commonly picked together by',
@@ -185,8 +228,8 @@ function systemPrompt(): string {
     '  "caveats": "anything the player should know, or an empty string"',
     '}',
     `startingAbilities holds ${String(STARTING_ABILITIES)} picks, abilityCards ${String(ABILITY_CARD_PICKS)},`,
-    `talentCards ${String(TALENT_CARD_PICKS)}. A spell chosen as a starting ability must not`,
-    'also be slotted as a card — the card would guarantee something already held.',
+    `talentCards ${String(TALENT_CARD_PICKS)}. The three lists are drawn from three separate`,
+    'candidate lists and share no spell, so never repeat a pick across groups.',
   ].join('\n');
 }
 
@@ -199,30 +242,46 @@ function systemPrompt(): string {
 export function buildPrompt(request: AdviceRequest): ChatMessage[] {
   const { retrieval } = request;
   const idea = request.idea?.trim() ?? '';
-  const held = request.held ?? [];
+  const required = requiredByGroup(retrieval);
+  const allRequired = [...required.startingAbilities, ...required.abilities, ...required.talents];
 
   const sections: string[] = [];
 
   sections.push(idea ? `What the player asked for:\n${idea}` : 'The player gave no description.');
 
-  if (held.length > 0) {
+  if (allRequired.length > 0) {
+    // Listed up front as well as flagged inline, because the constraint has to
+    // be legible before the model starts reading a hundred candidate lines.
     sections.push(
-      'Cards the player already holds (do not recommend these again; build around them):\n' +
-        held.map((c) => `- [${c.spell}] ${c.name}`).join('\n'),
+      'BUILD-DEFINING cards. The player has decided the build is about these, and every one' +
+        ' must appear in your picks, in the group named:\n' +
+        [
+          ...required.startingAbilities.map(
+            (c) => `- [${c.card.spell}] ${c.card.name} → startingAbilities`,
+          ),
+          ...required.abilities.map((c) => `- [${c.card.spell}] ${c.card.name} → abilityCards`),
+          ...required.talents.map((c) => `- [${c.card.spell}] ${c.card.name} → talentCards`),
+        ].join('\n'),
     );
   }
 
-  if (!idea && held.length > 0) {
+  if (!idea && allRequired.length > 0) {
     // Retrieval says so through `score === 0`, and the player deserves to know
     // the ranking is other players' picks rather than a reading of their idea.
     sections.push(
-      'There is no description to match on, so the candidates below are ranked purely by' +
-        ' what Ascension players commonly pick alongside the cards above. Say so in your caveats.',
+      'There is no description to match on, so the remaining candidates below are ranked purely' +
+        ' by what Ascension players commonly pick alongside those cards. Say so in your caveats.',
     );
   }
 
   sections.push(
-    `Candidate ABILITY cards (${String(retrieval.abilities.length)}), best match first:\n` +
+    `Candidate STARTING abilities (${String(retrieval.startingAbilities.length)}), available at` +
+      ` level ${String(STARTING_ABILITY_LEVEL)}, best match first. Only these may be chosen` +
+      ` outright:\n${renderCandidates(retrieval.startingAbilities)}`,
+  );
+  sections.push(
+    `Candidate ABILITY cards (${String(retrieval.abilities.length)}), best match first. These are` +
+      ` not available at level ${String(STARTING_ABILITY_LEVEL)} and can only be slotted:\n` +
       renderCandidates(retrieval.abilities),
   );
   sections.push(

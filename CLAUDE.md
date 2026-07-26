@@ -34,10 +34,14 @@ Wildcard Mode rules, confirmed with the player:
 - Starting at level 10, the character receives **a random ability every even level** and **a random talent every odd level**. Level cap is **60**.
 - On **prestige** (restarting from level 1 to chase a better build) the player **chooses 4 starting abilities outright**, and **slots skill cards** that guarantee specific unlocks during the run: **3 normal + 3 golden abilities, and 3 normal + 3 golden talents** — 12 cards. **Golden is a scarcity tier, not a stronger card** — same spell, same guarantee — so the split is about which copy the player owns, and advice must never claim a golden slot is better.
 - A finished build therefore holds **30 abilities** (4 chosen + 26 level grants) and **25 talents**. Use `buildTotals()`, not `grantsByLevel()` — the latter counts only level grants and undercounts abilities by 4.
+- **Only abilities available at level 1 can be among the 4 chosen outright**, because a prestige restarts the character there. Everything else can only arrive by a level grant or a slotted card. So the ability pool is **two disjoint pools, not one** — `isStartingAbility()` in `src/domain/cards.ts` is the rule, and retrieval, the prompt and the validator all enforce it structurally. Only **82 of 1,311** ability cards qualify, so the starting group must be shortlisted separately or it comes back empty.
+- **A null `requiredLevel` is not level 1.** It means the card has no `CharacterAdvancementData.json` entry — 692 of the 1,311 ability cards — so it is _unknown_, and unknown is treated as not startable. Reading null as unrestricted would offer starts the game refuses, which is the same class of failure as naming a spell that does not exist.
 
 **The advisor's real output is a card loadout**, not a finished build: the level grants are random, so the actionable advice is which 4 abilities to start with and which 12 cards to slot before prestiging.
 
-The product goal: the player supplies an _idea_ (a playstyle, a theme, a goal) and/or a concrete list of spells and talents they already hold, and the app suggests **valid, working builds** that fit. "Valid" is load-bearing — a suggestion that references a spell that does not exist on this server, or that assumes an interaction the server does not implement, is a failure, not a rough edge.
+The product goal: the player supplies an _idea_ (a playstyle, a theme, a goal) and/or a set of **build-defining cards** — spells and talents they have already decided the build is about — and the app suggests **valid, working builds** that fit. "Valid" is load-bearing — a suggestion that references a spell that does not exist on this server, or that assumes an interaction the server does not implement, is a failure, not a rough edge.
+
+**Build-defining cards are a guarantee, not a hint.** Retrieval forces them into the shortlist whatever they score and never lets `limit` cut them; `parseAdvice()` pins any the model omits into the right group, displacing the model's lowest-priority pick there and reporting the trade. They are also the co-pick source for the player-pick prior. This is the one place the validator _adds_ to a reply rather than only dropping from it — legitimate because the card came from the player, out of a shortlist retrieval already vouched for, so nothing is being invented.
 
 ## Architecture decisions
 
@@ -83,7 +87,7 @@ So: derive layouts empirically with `pnpm dbc:probe` against the real client and
 
 **The UI.** The data layer, retrieval and the prompt layer are done: `advise()` in `src/advisor/advise.ts` takes an idea and returns a validated loadout. Nothing renders it yet, and no call has been made against a live provider. See `HANDOFF.md` for exact state and next steps, and `docs/dbc-findings.md` for everything derived from the client so far.
 
-**Recommendation validity is enforced structurally, in two places.** Retrieval decides what the model may see; `parseAdvice()` drops any pick that does not resolve to a card from that shortlist. Neither guard may be relaxed into a warning — a recommendation naming a spell that does not exist on this server is the failure mode this project exists to avoid.
+**Recommendation validity is enforced structurally, in two places.** Retrieval decides what the model may see; `parseAdvice()` drops any pick that does not resolve to a card from **that group's** shortlist — the three groups (starting abilities, ability cards, talent cards) are disjoint pools, so a wrong-slot pick is rejected rather than moved. Neither guard may be relaxed into a warning — a recommendation naming a spell that does not exist on this server is the failure mode this project exists to avoid.
 
 **Build the catalog from the card pool outward.** `SkillCard.dbc` yields 3,092 slottable spells against `Spell.dbc`'s 208,727 rows. Filtering `Spell.dbc` down is the wrong direction — most of it is internal, NPC, and test entries the player can never hold.
 
