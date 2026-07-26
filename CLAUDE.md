@@ -32,7 +32,7 @@ Wildcard Mode rules, confirmed with the player:
 
 - **The game is classless.** Every spell and every card is class-agnostic and can be held by any character. The `class` field on a catalog entry is _origin flavour_ — fine for labelling, never a filter, and a null class is not missing data. Ascension's 44 "classes" name thematic origins, not restrictions.
 - Starting at level 10, the character receives **a random ability every even level** and **a random talent every odd level**. Level cap is **60**.
-- On **prestige** (restarting from level 1 to chase a better build) the player **chooses 4 starting abilities outright**, and **slots skill cards** that guarantee specific unlocks during the run: **3 normal + 3 golden abilities, and 3 normal + 3 golden talents** — 12 cards.
+- On **prestige** (restarting from level 1 to chase a better build) the player **chooses 4 starting abilities outright**, and **slots skill cards** that guarantee specific unlocks during the run: **3 normal + 3 golden abilities, and 3 normal + 3 golden talents** — 12 cards. **Golden is a scarcity tier, not a stronger card** — same spell, same guarantee — so the split is about which copy the player owns, and advice must never claim a golden slot is better.
 - A finished build therefore holds **30 abilities** (4 chosen + 26 level grants) and **25 talents**. Use `buildTotals()`, not `grantsByLevel()` — the latter counts only level grants and undercounts abilities by 4.
 
 **The advisor's real output is a card loadout**, not a finished build: the level grants are random, so the actionable advice is which 4 abilities to start with and which 12 cards to slot before prestiging.
@@ -57,6 +57,7 @@ CORS is a real constraint here, not a footnote: a static site can only use provi
 
 - `src/domain/` — the model: spells, talents, catalog, and the Wildcard grant schedule. No I/O.
 - `src/retrieval/` — BM25 over name/tags/description; narrows 3,092 cards to a shortlist.
+- `src/advisor/` — the prompt, the reply validator, and the round trip that joins them.
 - `src/llm/` — provider interface, adapters, registry, and localStorage-backed settings.
 - `src/ui/`, `src/main.ts` — the site shell (placeholder).
 - `tools/dbc/` — offline DBC reading. Never imported by the site.
@@ -80,9 +81,9 @@ So: derive layouts empirically with `pnpm dbc:probe` against the real client and
 
 ## Current milestone
 
-**The data layer.** See `HANDOFF.md` for exact state and next steps, and `docs/dbc-findings.md` for everything derived from the client so far.
+**The UI.** The data layer, retrieval and the prompt layer are done: `advise()` in `src/advisor/advise.ts` takes an idea and returns a validated loadout. Nothing renders it yet, and no call has been made against a live provider. See `HANDOFF.md` for exact state and next steps, and `docs/dbc-findings.md` for everything derived from the client so far.
 
-The sources are identified and verified; what remains is joining them into a committed catalog. Do not start on recommendation quality before that exists — an LLM asked to suggest builds over an incomplete catalog will confabulate spells, which is precisely the failure mode this project has to avoid.
+**Recommendation validity is enforced structurally, in two places.** Retrieval decides what the model may see; `parseAdvice()` drops any pick that does not resolve to a card from that shortlist. Neither guard may be relaxed into a warning — a recommendation naming a spell that does not exist on this server is the failure mode this project exists to avoid.
 
 **Build the catalog from the card pool outward.** `SkillCard.dbc` yields 3,092 slottable spells against `Spell.dbc`'s 208,727 rows. Filtering `Spell.dbc` down is the wrong direction — most of it is internal, NPC, and test entries the player can never hold.
 

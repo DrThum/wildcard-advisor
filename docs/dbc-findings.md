@@ -163,6 +163,11 @@ spelling in earlier notes does not match `Spell.dbc` and will not resolve.)
 
 - Slots are **3 normal + 3 golden abilities, and independently 3 normal + 3
   golden talents** — twelve cards, not six.
+- **Golden is a scarcity tier only.** Same spell, same guarantee, a rarer card
+  to own — confirmed by the player 2026-07-26. This matches the table above:
+  every pool spell has both grades (1,490 DEFAULT pairs, 1,750 TALENT pairs), so
+  the grade was never a property of the spell. Treat the 6 ability picks as one
+  priority-ordered list, not as a better and a worse trio.
 - Level cap is **60**. Not WotLK's 80, and not the 100 that
   `CharacterAdvancementData.json` `RequiredLevel` values reach.
 - A build also starts with **4 abilities chosen outright** at prestige, before

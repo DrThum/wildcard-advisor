@@ -8,8 +8,11 @@ then `docs/dbc-findings.md` for how the game data was derived.
 
 **Milestone 1 (the data layer) is done.** The catalog exists, is committed, and
 the site loads it. Ascension's player-pick data is extracted alongside it, and
-the two competing catalog models are reconciled. 57 tests passing, clean
-`typecheck` and `lint`.
+the two competing catalog models are reconciled.
+
+**Retrieval and the prompt layer are done too.** A recommendation can be
+generated and validated end to end; the only thing missing between a player and
+an answer is the UI. 119 tests passing, clean `typecheck` and `lint`.
 
 `data/catalog.json` holds **all 3,092 slottable cards** — every one with a name,
 a full description, family/grade/rarity, and Ascension's own semantic tags. 1.6 MB
@@ -17,28 +20,33 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 
 ### What exists
 
-| Path                          | What it is                                                        |
-| ----------------------------- | ----------------------------------------------------------------- |
-| `tools/dbc/reader.ts`         | WDBC (3.3.5a) reader. Tested, including failure modes.            |
-| `tools/dbc/probe.ts`          | Infers field types from data. `pnpm dbc:probe <file.dbc>`.        |
-| `tools/dbc/layout.ts`         | Verified field offsets for all six tables the catalog joins.      |
-| `tools/build-catalog.ts`      | **The extractor.** `pnpm catalog:build`.                          |
-| `data/catalog.json`           | **The committed catalog. The only data the site reads.**          |
-| `src/data/catalog-data.ts`    | Typed loader + `abilityCards` / `talentCards`.                    |
-| `tools/build-suggestions.ts`  | Player-pick enrichment. `pnpm suggestions:build`.                 |
-| `data/suggestions.json`       | Co-pick graph + role/stat leans. 594 kB, 183 kB gzipped.          |
-| `src/data/suggestion-data.ts` | Loader + `coPickBoost()` / `roleLean()`.                          |
+| Path                          | What it is                                                         |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `tools/dbc/reader.ts`         | WDBC (3.3.5a) reader. Tested, including failure modes.             |
+| `tools/dbc/probe.ts`          | Infers field types from data. `pnpm dbc:probe <file.dbc>`.         |
+| `tools/dbc/layout.ts`         | Verified field offsets for all six tables the catalog joins.       |
+| `tools/build-catalog.ts`      | **The extractor.** `pnpm catalog:build`.                           |
+| `data/catalog.json`           | **The committed catalog. The only data the site reads.**           |
+| `src/data/catalog-data.ts`    | Typed loader + `abilityCards` / `talentCards`.                     |
+| `tools/build-suggestions.ts`  | Player-pick enrichment. `pnpm suggestions:build`.                  |
+| `data/suggestions.json`       | Co-pick graph + role/stat leans. 594 kB, 183 kB gzipped.           |
+| `src/data/suggestion-data.ts` | Loader + `coPickBoost()` / `roleLean()`.                           |
 | `src/retrieval/text.ts`       | Tokeniser: strips the client's `$`-template syntax, crude stemmer. |
-| `src/retrieval/retrieve.ts`   | **The retrieval step.** `buildIndex()` / `retrieve()`.            |
-| `src/domain/catalog.ts`       | 44 class labels, grant schedule, `buildTotals()`.                 |
-| `src/domain/cards.ts`         | Skill card families/grades/rarities, slot limits, loadout checks. |
-| `src/llm/`                    | Provider-agnostic chat interface + OpenAI-compatible adapter.     |
-| `docs/dbc-findings.md`        | **All derived game-data knowledge. Read this.**                   |
+| `src/retrieval/retrieve.ts`   | **The retrieval step.** `buildIndex()` / `retrieve()`.             |
+| `src/advisor/prompt.ts`       | **The prompt.** `buildPrompt()` + description cleaning.            |
+| `src/advisor/response.ts`     | **The validator.** `parseAdvice()`; drops anything off-shortlist.  |
+| `src/advisor/advise.ts`       | `advise()` — retrieve → prompt → provider → validate.              |
+| `src/domain/catalog.ts`       | 44 class labels, grant schedule, `buildTotals()`.                  |
+| `src/domain/cards.ts`         | Skill card families/grades/rarities, slot limits, loadout checks.  |
+| `src/llm/`                    | Provider-agnostic chat interface + OpenAI-compatible adapter.      |
+| `docs/dbc-findings.md`        | **All derived game-data knowledge. Read this.**                    |
 
 ### What does not exist yet
 
 - The UI is still a placeholder — it prints catalog counts and nothing more.
-- Nothing calls an LLM yet; the plumbing exists but no prompt or flow does.
+  `advise()` has never been called from the browser, and no real provider call
+  has been made: the pipeline is verified against a fake provider and by
+  inspecting the generated prompt, not against a live model.
 - No scraper. `tools/scrape/` is empty, and is probably unnecessary: the client
   is updated daily with the live season.
 
@@ -155,14 +163,14 @@ Decisions worth not relitigating:
   option later, once the prompt layer shows what lexical retrieval misses.
 - **Robertson idf, floored at zero** — not Lucene's `log(1 + …)` variant, which
   never reaches zero. `Instant Cast` is on 76% of the pool; it must contribute
-  *nothing*, not a little to every card that has it.
+  _nothing_, not a little to every card that has it.
 - **Letters-only tokenisation.** Descriptions are templates
   (`${$42208m1*8*$<mult>}`), so numbers are junk here; splitting on letters
   disintegrates every `$`-variable into fragments too short to survive.
 - **Two query modes.** With an idea, text decides membership and `coPickBoost()`
   only reorders (weight 0.1) — a card the query never matched cannot ride in on
   the prior. With held cards and no idea ("I have these, what else?"), the prior
-  *is* the ranking, and says so via `score === 0`. With neither, it returns
+  _is_ the ranking, and says so via `score === 0`. With neither, it returns
   nothing rather than an arbitrary slice.
 - **Family is the only narrowing.** Never class. A query mentioning "mage" ranks
   mage-flavoured cards up — that is the player's theme, not a restriction.
@@ -174,18 +182,64 @@ taunts" returns Challenging Roar / Mocking Blow / Vigilance. Queries run in
 and are visibly noisier than abilities — the first place to look if shortlist
 quality disappoints.
 
+## The prompt layer — done
+
+`src/advisor/` turns a shortlist into a validated loadout. Three modules, and
+the split is the point: `prompt.ts` is deterministic and has no I/O,
+`response.ts` never calls anything, and only `advise.ts` touches a provider.
+
+**The anti-confabulation contract has two halves.** Retrieval decides what the
+model may _see_; `parseAdvice()` decides what the player may be _shown_. A pick
+that does not resolve to a card from the shortlist it was generated from is
+**dropped**, not captioned — a caveat next to a spell that does not exist on
+this server does not make it less wrong. Every rejection is reported in
+`advice.problems` so the UI can say what happened.
+
+The model answers with a spell id **and** the name, and both must agree with the
+catalog. That redundancy is the confabulation detector: names are not unique in
+`Spell.dbc`, so an id whose name does not match is a model reciting from memory
+instead of reading the list. Other checks: wrong family (a talent for an ability
+slot), duplicates (including a card that would guarantee a chosen starting
+ability), and short or over-long groups — reported, never padded.
+
+`buildPrompt()` states the mode's rules as constraints, each earning its place
+by the failure it prevents: classless (no class gating), random grants (no plan
+that depends on one), pick only from the list, and cite the given tags and
+descriptions. Cards ranked up by the player-pick prior are labelled "commonly
+picked together by Ascension players" — the exact phrasing that data licenses,
+never "these synergise".
+
+`describeForPrompt()` collapses the client's `${...}` / `$d` / `$?(x)[a][b]`
+syntax to a literal `X` rather than deleting it. Deleting leaves "Deals $m1 to
+$M1 damage" reading as the finished sentence "Deals to damage", which a model
+will quote at the player as fact; "Deals X to X damage" is visibly a template.
+
+A prompt runs ~4k tokens at 25 candidates per family — cheap enough that the
+candidate limit is not worth tuning yet.
+
+**Golden is scarcity, not power** (confirmed by the player). Every pool spell
+exists as both a normal and a golden card, so the 3+3 split is about which copy
+the player owns, not which spell deserves the better slot. The prompt asks for
+6 ability and 6 talent picks in priority order and says so, because inventing a
+reason to prefer a golden slot would be inventing a mechanic.
+
 ## The next task
 
-**The prompt.** Retrieval is done, so this is unblocked.
+**The UI.** Everything behind it works; nothing renders it.
 
-1. **A prompt that cannot confabulate.** The model picks from the candidates it
-   was handed; anything it names that is not in the catalog is rejected before
-   display, not shown with a caveat.
-2. **Output the loadout, not the build** — 4 starting abilities plus 12 cards
-   (3 normal + 3 golden abilities, 3 normal + 3 golden talents). That is the
-   actionable advice; the level grants are random.
-3. **Then the UI**, once there is something real to render. A framework is a live
-   option at that point.
+1. **An idea box, a held-cards picker, and a settings pane** for the provider and
+   key. `advise(provider, index, catalog, options)` is the whole entry point.
+2. **Render the loadout and its evidence.** `AdviceResult` carries the shortlist
+   alongside the advice, and each candidate its `matchedTags` — the player should
+   be able to see why a card was on the table.
+3. **Show `advice.problems`.** They are how a bad reply becomes visible instead
+   of silent.
+4. A framework is a live option at this point.
+
+Worth doing early: one real call against a live provider. Everything so far is
+tested against a fake, so the first genuine reply is where prompt adherence
+(JSON shape, whether it fills all 16 slots, whether it stays on the list) gets
+its first real test.
 
 ## Decisions already made — do not relitigate
 
@@ -239,6 +293,10 @@ quality disappoints.
 - **Does the game surface "players who picked this also picked"?** Only in the
   main mode, not in Wildcard. Hence the soft-prior treatment above. Confirmed by
   the player 2026-07-26.
+- **What does a GOLDEN card do differently?** Nothing mechanical — same spell,
+  same guarantee, a rarer card to own. So the 3+3 normal/golden split is not a
+  ranking axis, and advice must not claim a golden slot is stronger. Confirmed
+  by the player 2026-07-26.
 
 ## Commands
 
