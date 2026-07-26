@@ -52,6 +52,8 @@
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import type { ChatMessage } from '../llm/provider.ts';
 import { SLOTS, STARTING_ABILITY_LEVEL, cardRarity } from '../domain/cards.ts';
+import { themeLabel } from '../domain/themes.ts';
+import type { BuildTheme } from '../retrieval/theme.ts';
 
 /** Starting abilities chosen outright at prestige, before levelling. */
 export const STARTING_ABILITIES = 4;
@@ -154,6 +156,13 @@ function renderCandidate(candidate: Candidate): string {
   // as "rarity" rather than as a score so it cannot read as a quality rating.
   if (rarity) parts.push(`rarity: ${rarity}`);
   if (card.rank) parts.push(card.rank);
+  // The coherence axes, named so the model can match a talent to an ability
+  // without re-reading both tooltips for the word "frost". Written as "theme"
+  // rather than as a match/no-match verdict because a card on two axes is
+  // genuinely on both, and which one matters is the model's call.
+  if (candidate.themes.length > 0) {
+    parts.push(`theme: ${candidate.themes.map(themeLabel).join(' + ')}`);
+  }
   if (tags.length > 0) parts.push(tags.join(', '));
   const description = describeForPrompt(card.description);
   if (description) parts.push(description);
@@ -233,6 +242,27 @@ function systemPrompt(): string {
     '  not evidence that the server implements a synergy.',
     '- Be concrete and brief. One or two sentences per pick.',
     '',
+    'Build for coherence, not for sixteen individually good cards:',
+    '- Commit to ONE axis and make the whole loadout serve it. For casters that',
+    '  means keeping to a school of magic; for melee a damage style such as',
+    '  physical or bleeds; for a tank ONE mitigation stat — armor, or dodge, or',
+    '  block — never a spread across all of them. A loadout that hedges across',
+    '  three axes is worse than a narrower one, because only 16 cards are chosen',
+    '  and everything else the character gets is random.',
+    '- Talents are where coherence is won or lost. Prefer talents that serve the',
+    '  same axis as the abilities you picked, and say which ability each one is',
+    '  there to support.',
+    '- Candidate lines carry a "theme:" field naming the axes that card sits on.',
+    '  Use it. Some cards sit on two — Ascension has hybrid melee schools such as',
+    '  Froststrike and Shadowstrike — and those are the ones that bridge a weapon',
+    '  build and a school build. A card with no theme listed is NOT off-theme; it',
+    '  is one nothing in the data labelled, so judge it on its description.',
+    '- Name the axis you chose in the summary, in the first sentence.',
+    '- Sharing a theme is not an interaction. Two cards are both Frost because',
+    '  Ascension classifies them that way, which is a reason to pick them together',
+    '  and not evidence that one buffs the other. Only claim an interaction when',
+    '  both descriptions state it, exactly as with the co-pick note above.',
+    '',
     'Reply with a single JSON object in a ```json fenced block and nothing else:',
     '{',
     '  "summary": "2-3 sentences on what this loadout does and how it plays",',
@@ -245,6 +275,48 @@ function systemPrompt(): string {
     `talentCards ${String(TALENT_CARD_PICKS)}. The three lists are drawn from three separate`,
     'candidate lists and share no spell, so never repeat a pick across groups.',
   ].join('\n');
+}
+
+/**
+ * States the axis the loadout is being built along, in the terms it was
+ * actually established by.
+ *
+ * The four cases are genuinely different claims and must not be collapsed into
+ * one sentence. An axis the player named is a fact about the request; one taken
+ * from their build-defining cards is an inference from a decision they made;
+ * one inferred from the shortlist is the tool's own guess, and the model is told
+ * to say so rather than present it as the player's intent. Retrieval has already
+ * ranked on-theme cards up in every case, so this section is about the model
+ * *committing* to the axis, not about finding it.
+ */
+function themeSection(theme: BuildTheme): string {
+  const names = theme.themes.map(themeLabel).join(' and ');
+
+  switch (theme.source) {
+    case 'idea':
+      return (
+        `The player's own words name this axis: ${names}. Build along it. Where they` +
+        ' named more than one, they asked for a hybrid — serve both rather than' +
+        ' quietly dropping one.'
+      );
+    case 'required':
+      return (
+        `Their build-defining cards sit on: ${names}. That is the axis the rest of the` +
+        ' loadout has to support, because those cards are already decided.'
+      );
+    case 'inferred':
+      return (
+        `The player named no axis. The candidates lean ${names}, so that is the axis` +
+        ' the shortlist was ranked for. Commit to it unless the lists plainly argue' +
+        ' otherwise, and tell the player in your summary that you chose it for them.'
+      );
+    case 'none':
+      return (
+        'No single axis is evident from the request or the candidates. Choose one' +
+        ' yourself from what the lists actually offer, build the whole loadout along' +
+        ' it, and say in your summary which you chose and why.'
+      );
+  }
 }
 
 /**
@@ -262,6 +334,8 @@ export function buildPrompt(request: AdviceRequest): ChatMessage[] {
   const sections: string[] = [];
 
   sections.push(idea ? `What the player asked for:\n${idea}` : 'The player gave no description.');
+
+  sections.push(themeSection(retrieval.theme));
 
   if (allRequired.length > 0) {
     // Listed up front as well as flagged inline, because the constraint has to

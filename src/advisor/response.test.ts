@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import { AdviceFormatError, extractJson, parseAdvice } from './response.ts';
+import { NO_THEME } from '../retrieval/theme.ts';
 
 function card(
   spell: number,
@@ -35,6 +36,8 @@ function candidate(c: CatalogCard, required = false): Candidate {
     matchedTags: [],
     coPick: 0,
     scarcity: 0,
+    themes: [],
+    onTheme: 0,
     required,
   };
 }
@@ -68,6 +71,7 @@ const TALENTS = [
 
 const RETRIEVAL: RetrievalResult = {
   terms: ['frost'],
+  theme: NO_THEME,
   startingAbilities: STARTING.map((c) => candidate(c)),
   abilities: ABILITIES.map((c) => candidate(c)),
   talents: TALENTS.map((c) => candidate(c)),

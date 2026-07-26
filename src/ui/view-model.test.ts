@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import type { AdviceProblem } from '../advisor/response.ts';
+import { NO_THEME } from '../retrieval/theme.ts';
 import {
   cardTitle,
   candidatesById,
@@ -44,6 +45,8 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
     matchedTags: [],
     coPick: 0,
     scarcity: 0,
+    themes: [],
+    onTheme: 0,
     required: false,
     ...overrides,
   };
@@ -135,6 +138,7 @@ describe('candidatesById', () => {
       abilities: [candidate({ card: card({ spell: 10 }) })],
       talents: [candidate({ card: card({ spell: 20, families: ['TALENT'] }) })],
       terms: ['frost'],
+      theme: NO_THEME,
     };
     expect([...candidatesById(retrieval).keys()]).toEqual([5, 10, 20]);
   });
@@ -234,6 +238,7 @@ describe('shortlistLine', () => {
       abilities: [candidate()],
       talents: [],
       terms: ['frost', 'nova'],
+      theme: NO_THEME,
     });
     expect(line).toBe(
       '1 starting ability, 1 ability card and 0 talent candidates, from search terms "frost", "nova".',
@@ -246,6 +251,7 @@ describe('shortlistLine', () => {
       abilities: [],
       talents: [candidate()],
       terms: [],
+      theme: NO_THEME,
     });
     expect(line).toBe(
       '0 starting ability, 0 ability card and 1 talent candidates, from the cards you marked build-defining.',

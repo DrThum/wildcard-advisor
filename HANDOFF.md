@@ -160,8 +160,9 @@ prompt. It is the anti-confabulation mechanism: a card absent from the shortlist
 can never be recommended, and everything in it provably exists on the server.
 
 `buildIndex(catalog)` builds a BM25 index over **name (×4), tags (×3),
-description (×1)** — 54 ms for 3,092 cards, so it is page-load work, not build
-work. `retrieve(index, { idea, held, limit, suggestions })` returns ranked
+description (×1)**, and computes each card's coherence themes once (see _Build
+coherence_ below) — 83 ms for 3,092 cards (54 ms before theme detection was added), so it
+is page-load work, not build work. `retrieve(index, { idea, held, limit, suggestions })` returns ranked
 `abilities` and `talents` separately (they fill different slots), each candidate
 carrying `score`, `matchedTerms` and `matchedTags` so a recommendation can cite
 its evidence.
@@ -185,7 +186,7 @@ Decisions worth not relitigating:
 - **Family is the only narrowing.** Never class. A query mentioning "mage" ranks
   mage-flavoured cards up — that is the player's theme, not a restriction.
 - **Rarity as a tie-break, weight 0.05** (`RARITY_WEIGHT`). Cards come from
-  packs, so a Legendary is harder to *own* and a guaranteed slot is worth more
+  packs, so a Legendary is harder to _own_ and a guaranteed slot is worth more
   spent on it — it is not a stronger spell, and nothing may say it is. Half the
   co-pick weight on purpose: every card has a rarity, so this term touches the
   whole shortlist rather than the fraction the co-pick graph covers. Measured on
@@ -245,11 +246,80 @@ reason to prefer a golden slot would be inventing a mechanic.
 
 **Card rarity is in the prompt as a tie-break.** Each candidate line carries
 `rarity: EPIC`, and the system prompt defines rarity as how hard the card is to
-*obtain* — packs, not power — and permits it to decide only between candidates
+_obtain_ — packs, not power — and permits it to decide only between candidates
 that fit the request about equally. It explicitly forbids picking a worse fit
 because it is rarer, justifying a pick by rarity alone, and comparing rarity
 across the normal and golden slots (separate collections, so the comparison is
 meaningless). Retrieval applies the same preference structurally at weight 0.05.
+
+**The prompt asks for one coherent axis.** Each candidate line carries
+`theme: Frost` (or `theme: Physical + Shadow` for a hybrid strike), and a
+dedicated section states the axis and how it was established — the player's
+words, their build-defining cards, or the tool's own inference, which the model
+is told to disclose as such. The system prompt asks it to commit to a single
+axis, to pick talents that serve the abilities, to name the axis in its summary,
+and — the tank case the player raised — to choose _one_ mitigation stat rather
+than spreading across armor, dodge and block. It gets the same warning the
+co-pick data gets: sharing a theme is Ascension's classification, not evidence
+that one card buffs another.
+
+## Build coherence — the theme axis
+
+Added 2026-07-26 at the player's request: the advisor should prioritise synergy
+between abilities and talents rather than returning sixteen individually good
+cards.
+
+`src/domain/themes.ts` holds the vocabulary — the seven `Ability School:` values,
+`bleed` (bleeds and DoTs), `poison` (poison and disease), and the mitigation
+stats **kept as separate axes** (`armor`, `dodge`, `parry`, `block`, `absorb`)
+because "choose one and build around it" is the advice and a merged `mitigation`
+theme could not express it. Weapon-style axes were considered and deliberately
+left out. `src/retrieval/theme.ts` decides which axes _this request_ is on.
+
+**Prose patterns exist because the tags do not cover talents.** Ascension tags
+`Ability School:` on 614 of 1,311 ability cards but on **11 of 1,750 talents** —
+and matching talents to abilities is the entire point. Tags win where they exist;
+name+description patterns fill in behind them. That takes talent school coverage
+from 11 cards to ~640. Overall: 71% of abilities and 38% of talents carry at
+least one theme, and **an unlabelled card is never treated as off-theme.**
+
+**Mitigation needs polarity, schools do not.** "Increases your dodge chance" and
+"can no longer be dodged" share a word and mean opposite things, as do
+"increases armor" and "increases your armor _penetration_". Only the mitigation
+and poison themes carry `unless` patterns; a spell that reduces Fire resistance
+is still a Fire card. `themeEvidence()` returns the matched span so the
+vocabulary stays auditable against the real catalog — it is how the
+armor-penetration and cleanse-vs-build false positives were found.
+
+**Ascension's hybrid melee schools are the interesting case.** `Firestrike`,
+`Froststrike`, `Shadowstrike`, `Holystrike`, `Spellstrike` and `Stormstrike` are
+tagged with **both** `Physical` and their element (verified against the catalog:
+Spellstrike → Arcane, Stormstrike → Nature). Those cards bridge a weapon build
+and a school build, so themes are a set per card, never one label.
+
+**Three ways an axis is established, in descending authority:** the player's own
+words (all of them — "fire and frost" is a hybrid, honoured as one); the axes
+their build-defining cards agree on (quorum: at least half); or inference from
+what the query retrieved. Inference is the only guess, so it is strictest — one
+axis, needing ≥3 cards, ≥15% of tallied weight, and a 1.2× lead. "A tanky
+character that can survive anything" inferred `parry` from a _single_ card before
+the card-count floor was added; it now correctly reports no theme.
+
+**Ranking uses a prior _and_ a quota, and the split is the important part.**
+`THEME_WEIGHT` is 0.25 (five times the co-pick prior) and orders the shortlist.
+But a prior alone cannot deliver coherence: for "bleed-focused melee dps" the
+incidental word "focused" is an exact name match for a dozen unrelated talents
+scoring 1.0, while real bleed talents sit near 0.3 — no weight small enough to
+preserve relevance closes that gap, and one large enough would be a filter in
+disguise. So `THEME_QUOTA` (0.5) reserves half of each group's shortlist for
+on-theme cards by _promotion_: the best on-theme cards that missed the cut move
+up, each displacing the weakest off-theme card that made it. Build-defining cards
+are never displaced. That query went from 1/10 to 5/10 on-theme talents, pulling
+in Deep Wounds, Trauma and Rend and Tear.
+
+**Nothing is excluded for being off-theme.** The theme is a reading of the player
+at best and a guess at worst. It reorders and it fills; it never filters, and a
+card the shortlist had room for is still there.
 
 ## The UI — done
 

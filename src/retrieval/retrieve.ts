@@ -45,6 +45,8 @@
 import type { CatalogCard, CatalogFile } from '../data/catalog-data.ts';
 import { coPickBoost, type SuggestionFile } from '../data/suggestion-data.ts';
 import { cardScarcity, isStartingAbility } from '../domain/cards.ts';
+import { cardThemes, type ThemeId } from '../domain/themes.ts';
+import { deriveBuildTheme, themeFit, type BuildTheme } from './theme.ts';
 import { tokenize } from './text.ts';
 
 /**
@@ -87,12 +89,61 @@ const CO_PICK_WEIGHT = 0.1;
  */
 const RARITY_WEIGHT = 0.05;
 
+/**
+ * How much sitting on the build's theme may move a card, as a fraction of the
+ * top text score.
+ *
+ * Five times the co-pick prior and the largest term here, because unlike the
+ * other two it is not a tie-break -- it is the difference between sixteen good
+ * cards and a build. A frost talent that mentions frost only in passing should
+ * outrank a stronger-scoring talent that has nothing to do with the loadout
+ * around it, because the level grants are random and the slotted cards are the
+ * only place coherence can come from.
+ *
+ * Still a prior, not a filter, and deliberately well under 1: a card the query
+ * clearly matched better always stays ahead of an on-theme card it beat by more
+ * than 0.25, and an off-theme card is never removed. That matters most for the
+ * inferred case (see `deriveBuildTheme`), where the axis is the tool's guess --
+ * a wrong guess costs some ordering, never a candidate.
+ */
+const THEME_WEIGHT = 0.25;
+
+/**
+ * The share of each group's shortlist reserved for on-theme cards, where enough
+ * exist to fill it.
+ *
+ * A weight alone cannot deliver coherence, and raising it until it could would
+ * wreck relevance. "Bleed-focused melee dps" is the case that proves it: the
+ * incidental word "focused" is an exact name match for a dozen unrelated
+ * talents (Focused Attacks, Focused Prayer, Focused Aim), which take the whole
+ * talent shortlist at a text score of 1.0 while genuine bleed talents sit near
+ * 0.3. No prior small enough to preserve relevance can close that gap, and one
+ * large enough to close it would be a filter wearing a prior's clothes.
+ *
+ * So membership and ordering are separated. The prior orders; the quota
+ * guarantees the model is *offered* enough on-theme cards to build a coherent
+ * loadout from. That is a change to which cards the cut at `limit` discards, not
+ * a new exclusion -- the shortlist was always a cut, and this decides it on the
+ * axis the player asked about rather than on an accident of their phrasing.
+ *
+ * Half, not more: the rest of the list is what lets the model reject the theme
+ * when the shortlist argues against it, which matters most when the theme was
+ * inferred rather than named.
+ */
+const THEME_QUOTA = 0.5;
+
 interface Doc {
   readonly card: CatalogCard;
   readonly tf: ReadonlyMap<string, number>;
   readonly length: number;
   /** Tag label by term, for explaining a hit back to the player and the model. */
   readonly tagTerms: ReadonlyMap<string, string[]>;
+  /**
+   * The card's coherence axes. Computed here rather than per query because it
+   * is a fixed property of the card and involves regex over its whole tooltip --
+   * once per card at load, not once per card per request.
+   */
+  readonly themes: readonly ThemeId[];
 }
 
 export interface CardIndex {
@@ -133,7 +184,7 @@ export function buildIndex(catalog: CatalogFile): CardIndex {
 
     for (const term of tf.keys()) df.set(term, (df.get(term) ?? 0) + 1);
     totalLength += length;
-    docs.push({ card, tf, length, tagTerms });
+    docs.push({ card, tf, length, tagTerms, themes: cardThemes(card) });
   }
 
   return { docs, df, avgLength: docs.length > 0 ? totalLength / docs.length : 0 };
@@ -192,6 +243,15 @@ export interface Candidate {
    * picks are the hard ones to actually own.
    */
   readonly scarcity: number;
+  /**
+   * The coherence axes this card sits on, e.g. `['frost']` or
+   * `['physical', 'shadow']` for one of Ascension's hybrid strikes. Empty means
+   * neither Ascension's tags nor the card's text named one -- not that the card
+   * is off-theme.
+   */
+  readonly themes: readonly ThemeId[];
+  /** 1 if the card is on the build's theme, 0 otherwise. See `themeFit`. */
+  readonly onTheme: number;
   /** The player marked this build-defining. It must survive into the loadout. */
   readonly required: boolean;
 }
@@ -204,6 +264,15 @@ export interface RetrievalResult {
   readonly talents: readonly Candidate[];
   /** Terms the query reduced to. Empty means the idea carried no usable signal. */
   readonly terms: readonly string[];
+  /**
+   * The axis this loadout is being built along, and where it came from.
+   *
+   * Part of the result rather than an internal detail because the prompt has to
+   * ask the model to commit to it and the player deserves to know which axis was
+   * chosen for them -- `source: 'inferred'` in particular is the tool's own
+   * guess and must be presented as one.
+   */
+  readonly theme: BuildTheme;
 }
 
 const DEFAULT_LIMIT = 30;
@@ -296,16 +365,42 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
     else abilities.push(entry);
   }
 
+  const theme = buildTheme(terms, [startingAbilities, abilities, talents]);
+
   return {
     terms,
-    startingAbilities: rank(startingAbilities, limit),
-    abilities: rank(abilities, limit),
-    talents: rank(talents, limit),
+    theme,
+    startingAbilities: rank(startingAbilities, limit, theme),
+    abilities: rank(abilities, limit, theme),
+    talents: rank(talents, limit, theme),
   };
 }
 
 /**
- * Normalises text scores within a group and applies the co-pick tie-break.
+ * Settles the build's axis, once, across all three groups.
+ *
+ * Deliberately not per group: a frost loadout is frost in its abilities *and*
+ * its talents, and letting each group choose its own axis would produce exactly
+ * the incoherence this is meant to remove. Inference sees text scores normalised
+ * within their group, because a raw BM25 score is only meaningful against its
+ * own pool (see `rank`) and the talent pool routinely scores lower than the
+ * ability pool for the same query.
+ */
+function buildTheme(terms: readonly string[], groups: readonly (readonly Scored[])[]): BuildTheme {
+  const required = groups.flatMap((g) => g.filter((s) => s.required).map((s) => s.doc.themes));
+
+  const scored = groups.map((group) => {
+    const top = group.reduce((max, s) => Math.max(max, s.text), 0);
+    return [...group]
+      .sort((a, b) => b.text - a.text)
+      .map((s) => ({ themes: s.doc.themes, score: top > 0 ? s.text / top : 0 }));
+  });
+
+  return deriveBuildTheme({ terms, required, groups: scored });
+}
+
+/**
+ * Normalises text scores within a group and applies the three priors.
  *
  * Per-group normalisation because the three lists are chosen independently for
  * separate slots; a raw BM25 score is only meaningful relative to its own pool.
@@ -315,22 +410,30 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
  * keep the prompt affordable, and paying for a few more lines is strictly better
  * than shipping a shortlist that cannot express what the player asked for.
  *
- * Both priors are added to the normalised text score rather than applied as
- * separate sort keys, which keeps them tie-breaks by construction: a card has to
- * be within `CO_PICK_WEIGHT + RARITY_WEIGHT` of another on text before either
- * can reorder them, and neither can pull a card past one the query clearly
- * matched better. Comparing scarcity here is like-for-like -- the group is one
- * slot type, and the normal and golden slots draw from this one ranking rather
- * than being ordered against each other (see `rarityScarcity`).
+ * All three priors are added to the normalised text score rather than applied as
+ * separate sort keys, which bounds each one by construction: a card has to be
+ * within a prior's weight of another on text before that prior can reorder them,
+ * and none of them can pull a card past one the query clearly matched better.
+ * The theme prior is the big one at `THEME_WEIGHT`, because coherence is the
+ * point of the loadout rather than a tie-break; scarcity and co-picks stay small
+ * for the reasons given at their own constants. Comparing scarcity here is
+ * like-for-like -- the group is one slot type, and the normal and golden slots
+ * draw from this one ranking rather than being ordered against each other (see
+ * `rarityScarcity`).
+ *
+ * Nothing is dropped for being off-theme. The theme is at best a reading of the
+ * player's words and at worst the tool's own inference, and a shortlist that
+ * hid real cards on the strength of a guess would be the one failure mode this
+ * module is built to prevent.
  */
-function rank(scored: readonly Scored[], limit: number): Candidate[] {
+function rank(scored: readonly Scored[], limit: number, theme: BuildTheme): Candidate[] {
   const top = scored.reduce((max, s) => Math.max(max, s.text), 0);
   const requiredCount = scored.filter((s) => s.required).length;
 
   const priors = (c: Candidate) =>
-    c.score + CO_PICK_WEIGHT * c.coPick + RARITY_WEIGHT * c.scarcity;
+    c.score + THEME_WEIGHT * c.onTheme + CO_PICK_WEIGHT * c.coPick + RARITY_WEIGHT * c.scarcity;
 
-  return scored
+  const ranked = scored
     .map((s) => ({
       card: s.doc.card,
       score: top > 0 ? s.text / top : 0,
@@ -338,8 +441,62 @@ function rank(scored: readonly Scored[], limit: number): Candidate[] {
       matchedTags: s.matchedTags,
       coPick: s.coPick,
       scarcity: cardScarcity(s.doc.card),
+      themes: s.doc.themes,
+      onTheme: themeFit(theme, s.doc.themes),
       required: s.required,
     }))
-    .sort((a, b) => Number(b.required) - Number(a.required) || priors(b) - priors(a))
-    .slice(0, Math.max(limit, requiredCount));
+    .sort((a, b) => Number(b.required) - Number(a.required) || priors(b) - priors(a));
+
+  const size = Math.max(limit, requiredCount);
+  return applyThemeQuota(ranked, size).slice(0, size);
+}
+
+/**
+ * Promotes on-theme cards into the shortlist until they hold `THEME_QUOTA` of
+ * it, if there are that many to promote.
+ *
+ * Works by promotion rather than by demotion so the guarantee is easy to state:
+ * the best on-theme cards that missed the cut move up, each displacing the
+ * weakest off-theme card that made it. Build-defining cards are untouchable --
+ * they are the player's own decision and outrank any axis, including one derived
+ * from them.
+ *
+ * Ordering is preserved throughout, so the promoted cards land in their proper
+ * place by score rather than being tacked on at the end; the model reads the
+ * list as "best match first" and that has to stay true.
+ */
+function applyThemeQuota(ranked: readonly Candidate[], size: number): Candidate[] {
+  const target = Math.min(
+    Math.floor(size * THEME_QUOTA),
+    ranked.filter((c) => c.onTheme > 0).length,
+  );
+  if (target === 0 || ranked.length <= size) return [...ranked];
+
+  const head = ranked.slice(0, size);
+  const tail = ranked.slice(size);
+
+  let shortfall = target - head.filter((c) => c.onTheme > 0).length;
+  if (shortfall <= 0) return [...ranked];
+
+  const promoted = new Set<Candidate>();
+  for (const candidate of tail) {
+    if (shortfall === 0) break;
+    if (candidate.onTheme === 0) continue;
+    promoted.add(candidate);
+    shortfall--;
+  }
+
+  // Drop the weakest off-theme, non-required cards to make room -- as many as
+  // were promoted, taken from the bottom of the head.
+  const dropped = new Set<Candidate>();
+  for (let i = head.length - 1; i >= 0 && dropped.size < promoted.size; i--) {
+    const candidate = head[i]!;
+    if (candidate.onTheme > 0 || candidate.required) continue;
+    dropped.add(candidate);
+  }
+
+  const order = new Map(ranked.map((c, i) => [c, i]));
+  return [...head.filter((c) => !dropped.has(c)), ...promoted].sort(
+    (a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0),
+  );
 }

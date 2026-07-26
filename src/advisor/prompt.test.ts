@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import { buildPrompt, describeForPrompt } from './prompt.ts';
+import { NO_THEME } from '../retrieval/theme.ts';
 
 function card(partial: Partial<CatalogCard> & { spell: number; name: string }): CatalogCard {
   return {
@@ -27,6 +28,8 @@ function candidate(partial: Partial<Candidate> & { card: CatalogCard }): Candida
     matchedTags: [],
     coPick: 0,
     scarcity: 0,
+    themes: [],
+    onTheme: 0,
     required: false,
     ...partial,
   };
@@ -55,6 +58,7 @@ const piercingIce = card({
 
 const retrieval: RetrievalResult = {
   terms: ['frost'],
+  theme: NO_THEME,
   startingAbilities: [candidate({ card: fireBlast })],
   abilities: [candidate({ card: frostNova, matchedTags: ['Ability School: Frost'] })],
   talents: [candidate({ card: piercingIce })],
@@ -221,9 +225,91 @@ describe('buildPrompt', () => {
     const text = userText(
       buildPrompt({
         idea: 'frost',
-        retrieval: { terms: [], startingAbilities: [], abilities: [], talents: [] },
+        retrieval: {
+          terms: [],
+          theme: NO_THEME,
+          startingAbilities: [],
+          abilities: [],
+          talents: [],
+        },
       }),
     );
     expect(text).toContain('(none)');
+  });
+});
+
+describe('the prompt and build coherence', () => {
+  const themed = (theme: RetrievalResult['theme']): RetrievalResult => ({
+    ...retrieval,
+    theme,
+    talents: [candidate({ card: piercingIce, themes: ['frost'], onTheme: 1 })],
+  });
+
+  const user = (r: RetrievalResult) => buildPrompt({ idea: 'frost', retrieval: r })[1]!.content;
+
+  it('asks for one axis and says the loadout must serve it', () => {
+    const system = buildPrompt({ idea: 'frost', retrieval })[0]!.content;
+    expect(system).toMatch(/commit to one axis/i);
+    // The tank case is the one the player named specifically: pick one
+    // mitigation stat rather than spreading across all of them.
+    expect(system).toMatch(/armor.*dodge.*block/is);
+  });
+
+  it('tells the model that sharing a theme is not an interaction', () => {
+    // The same line the co-pick data gets, for the same reason: classification
+    // is not evidence that the server implements a synergy.
+    const system = buildPrompt({ idea: 'frost', retrieval })[0]!.content;
+    expect(system).toMatch(/not an interaction/i);
+  });
+
+  it('warns that an unlabelled card is not an off-theme card', () => {
+    const system = buildPrompt({ idea: 'frost', retrieval })[0]!.content;
+    expect(system).toMatch(/NOT off-theme/i);
+  });
+
+  it("names a card's axes on its candidate line", () => {
+    expect(user(themed({ themes: ['frost'], source: 'idea' }))).toContain('theme: Frost');
+  });
+
+  it('shows both axes of a hybrid strike, which is what bridges two builds', () => {
+    const hybrid: RetrievalResult = {
+      ...retrieval,
+      talents: [candidate({ card: piercingIce, themes: ['physical', 'frost'] })],
+    };
+    expect(user(hybrid)).toContain('theme: Physical + Frost');
+  });
+
+  it('states a player-named axis as the player’s own', () => {
+    const text = user(themed({ themes: ['frost'], source: 'idea' }));
+    expect(text).toMatch(/player's own words name this axis: Frost/i);
+  });
+
+  it('states a hybrid as a hybrid, not as one axis to choose between', () => {
+    const text = user(themed({ themes: ['fire', 'frost'], source: 'idea' }));
+    expect(text).toContain('Fire and Frost');
+    expect(text).toMatch(/serve both/i);
+  });
+
+  it('attributes an axis taken from the build-defining cards to those cards', () => {
+    const text = user(themed({ themes: ['frost'], source: 'required' }));
+    expect(text).toMatch(/build-defining cards sit on: Frost/i);
+  });
+
+  it('presents an inferred axis as the tool’s own choice, to be disclosed', () => {
+    // The one case where the axis is a guess. The player must not be told it
+    // was their idea.
+    const text = user(themed({ themes: ['frost'], source: 'inferred' }));
+    expect(text).toMatch(/player named no axis/i);
+    expect(text).toMatch(/chose it for them/i);
+  });
+
+  it('asks the model to choose an axis itself when nothing established one', () => {
+    const text = user(themed(NO_THEME));
+    expect(text).toMatch(/no single axis is evident/i);
+    expect(text).toMatch(/choose one/i);
+  });
+
+  it('says nothing about a theme on a card that carries none', () => {
+    expect(user(retrieval)).not.toContain('theme:');
   });
 });

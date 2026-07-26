@@ -293,3 +293,120 @@ describe('retrieve and card rarity', () => {
     expect(abilities[0]!.card.name).toBe('Common Nova');
   });
 });
+
+/**
+ * A pool built for the coherence question: several talents that match a query
+ * word strongly but have nothing to do with the build, and on-theme talents that
+ * match it weakly. This is "bleed-focused melee dps" in miniature -- the word
+ * "focused" was an exact name match for a dozen unrelated talents while the real
+ * bleed talents scored a third as well.
+ */
+const themeIndex = buildIndex({
+  ...catalog,
+  cards: [
+    // Filler, so term frequencies are realistic. BM25's idf floors any term
+    // carried by half the corpus to zero (see `idf`), which in a ten-card
+    // fixture silently scores the whole query at nothing.
+    ...Array.from({ length: 40 }, (_, i) =>
+      card({
+        spell: 900 + i,
+        name: `Filler ${String(i)}`,
+        description: 'An unrelated spell that matches nothing in these queries.',
+        families: ['TALENT'],
+      }),
+    ),
+    ...['Focused Attacks', 'Focused Hunt', 'Focused Prayer', 'Focused Aim'].map((name, i) =>
+      card({ spell: 100 + i, name, description: 'Focused training.', families: ['TALENT'] }),
+    ),
+    ...['Deep Wounds', 'Trauma', 'Rend and Tear'].map((name, i) =>
+      card({
+        spell: 200 + i,
+        name,
+        description: 'Your critical strikes cause the target to bleed, focused on the wound.',
+        families: ['TALENT'],
+      }),
+    ),
+    card({
+      spell: 300,
+      name: 'Rip',
+      description: 'Causes the target to bleed for damage over time.',
+      requiredLevel: 1,
+    }),
+  ],
+});
+
+describe('retrieve and the build theme', () => {
+  it('reports the axis and where it came from', () => {
+    const { theme } = retrieve(index, { idea: 'a frost build' });
+    expect(theme).toEqual({ themes: ['frost'], source: 'idea' });
+  });
+
+  it('takes the axis from the build-defining cards when the idea names none', () => {
+    // Frostbolt is `Ability School: Frost`; the player named no axis at all.
+    const { theme } = retrieve(index, { required: [2] });
+    expect(theme).toEqual({ themes: ['frost'], source: 'required' });
+  });
+
+  it('reports no theme rather than inventing one', () => {
+    const { theme } = retrieve(index, { idea: 'instant' });
+    expect(theme.source).toBe('none');
+    expect(theme.themes).toEqual([]);
+  });
+
+  it('reports each candidate’s own axes and whether they are the build’s', () => {
+    const { abilities } = retrieve(index, { idea: 'frost' });
+    const nova = abilities.find((c) => c.card.name === 'Frost Nova')!;
+    expect(nova.themes).toEqual(['frost']);
+    expect(nova.onTheme).toBe(1);
+  });
+
+  it('promotes an on-theme card over an equally-matching off-theme one', () => {
+    // Both match 'bleed'; the prior orders them, it does not select them. The
+    // order among the three bleed talents themselves is BM25's business.
+    const { talents } = retrieve(themeIndex, { idea: 'bleed focused', limit: 4 });
+    expect(names(talents).slice(0, 3).sort()).toEqual(['Deep Wounds', 'Rend and Tear', 'Trauma']);
+  });
+
+  it('reserves half the shortlist for on-theme cards when a word of the query misleads', () => {
+    // The four `Focused` talents outscore every bleed talent on text alone. A
+    // prior small enough to preserve relevance can never close that gap, so
+    // membership is guaranteed separately from ordering.
+    const { talents } = retrieve(themeIndex, { idea: 'focused bleed dps', limit: 4 });
+    const onTheme = talents.filter((c) => c.onTheme > 0);
+    expect(onTheme.length).toBeGreaterThanOrEqual(2);
+    expect(names(onTheme)).toContain('Deep Wounds');
+  });
+
+  it('keeps the shortlist in best-match order after promoting', () => {
+    // The model reads the list as "best match first", and that has to stay true.
+    const { talents } = retrieve(themeIndex, { idea: 'focused bleed dps', limit: 4 });
+    const scores = talents.map((c) => c.score + 0.25 * c.onTheme);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+  });
+
+  it('never drops a build-defining card to make room for the theme', () => {
+    // `Focused Attacks` is off-theme and would be the first to go.
+    const { talents } = retrieve(themeIndex, {
+      idea: 'focused bleed dps',
+      limit: 4,
+      required: [100],
+    });
+    expect(names(talents)[0]).toBe('Focused Attacks');
+  });
+
+  it('never removes an off-theme card that the shortlist had room for', () => {
+    // The theme is a reading of the player at best and a guess at worst. It
+    // reorders and it fills; it does not filter.
+    const { talents } = retrieve(themeIndex, { idea: 'focused bleed dps', limit: 30 });
+    expect(names(talents)).toContain('Focused Prayer');
+    expect(names(talents)).toContain('Deep Wounds');
+  });
+
+  it('leaves ranking untouched when there is no theme', () => {
+    const withTheme = retrieve(index, { idea: 'instant fire' });
+    expect(withTheme.theme.source).toBe('idea');
+    const without = retrieve(index, { idea: 'instant' });
+    expect(without.theme.source).toBe('none');
+    expect(without.talents.every((c) => c.onTheme === 0)).toBe(true);
+  });
+});
