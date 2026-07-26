@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isSlottable,
   slotLimitFor,
   validateLoadout,
   type CardFamily,
@@ -31,6 +32,23 @@ describe('slotLimitFor', () => {
   it('reports LUCKY slot rules as unknown rather than guessing', () => {
     expect(slotLimitFor('LUCKY', 'NORMAL')).toBeNull();
     expect(slotLimitFor('LUCKY', 'GOLDEN')).toBeNull();
+  });
+
+  it('totals 12 slots: abilities and talents are counted independently', () => {
+    const total =
+      slotLimitFor('DEFAULT', 'NORMAL')! +
+      slotLimitFor('DEFAULT', 'GOLDEN')! +
+      slotLimitFor('TALENT', 'NORMAL')! +
+      slotLimitFor('TALENT', 'GOLDEN')!;
+    expect(total).toBe(12);
+  });
+});
+
+describe('isSlottable', () => {
+  it('excludes LUCKY, which appears to be a removed feature', () => {
+    expect(isSlottable('DEFAULT')).toBe(true);
+    expect(isSlottable('TALENT')).toBe(true);
+    expect(isSlottable('LUCKY')).toBe(false);
   });
 });
 

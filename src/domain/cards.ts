@@ -15,10 +15,21 @@
 import type { SpellId } from './catalog.ts';
 
 /**
- * Card families, named as the client names them. `DEFAULT` is stored as an
- * empty string in the DBC (offset 0) rather than a spelled-out token.
+ * Card families, named as the client names them. `DEFAULT` (an ability) is
+ * stored as an empty string in the DBC (offset 0) rather than a spelled-out
+ * token.
+ *
+ * `LUCKY` is believed to be a removed feature: the player does not recognise
+ * it, and its 565 spells overlap the other families rather than forming a
+ * separate pool (Cloudburst Totem is both DEFAULT and LUCKY). Excluded from
+ * the slottable pool by `isSlottable` until something proves otherwise.
  */
 export type CardFamily = 'DEFAULT' | 'TALENT' | 'LUCKY';
+
+/** Families a player can actually slot at prestige today. */
+export function isSlottable(family: CardFamily): boolean {
+  return family === 'DEFAULT' || family === 'TALENT';
+}
 
 /** Golden cards are the scarcer variant; every family has both. */
 export type CardGrade = 'NORMAL' | 'GOLDEN';
@@ -36,12 +47,9 @@ export interface SkillCard {
 }
 
 /**
- * Slots available at prestige. The player has confirmed 3 normal and 3 golden
- * for each of abilities and talents.
- *
- * NOT YET CONFIRMED: whether LUCKY cards consume these same slots or have
- * their own, and whether the counts vary by season or unlock. Do not build
- * validation on this constant without checking -- see docs/dbc-findings.md.
+ * Slots available at prestige, confirmed by the player: 3 normal and 3 golden
+ * for abilities, and independently 3 normal and 3 golden for talents. Twelve
+ * cards in total, not six.
  */
 export const SLOTS = {
   abilityNormal: 3,

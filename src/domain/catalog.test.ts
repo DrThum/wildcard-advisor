@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { grantAtLevel, grantsByLevel } from './catalog.ts';
+import { LEVEL_CAP, grantAtLevel, grantsByLevel } from './catalog.ts';
 
 describe('wildcard grant schedule', () => {
   it('grants nothing before level 10', () => {
@@ -18,5 +18,10 @@ describe('wildcard grant schedule', () => {
     expect(grantsByLevel(10)).toEqual({ spells: 1, talents: 0 });
     expect(grantsByLevel(11)).toEqual({ spells: 1, talents: 1 });
     expect(grantsByLevel(20)).toEqual({ spells: 6, talents: 5 });
+  });
+
+  it('yields 26 spells and 25 talents over a full run to the level 60 cap', () => {
+    expect(LEVEL_CAP).toBe(60);
+    expect(grantsByLevel(LEVEL_CAP)).toEqual({ spells: 26, talents: 25 });
   });
 });

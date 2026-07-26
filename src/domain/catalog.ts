@@ -126,6 +126,13 @@ export interface Catalog {
 /** The Wildcard grant schedule: spells on even levels, talents on odd, from 10. */
 export const WILDCARD_FIRST_LEVEL = 10;
 
+/**
+ * Level cap on this server, confirmed by the player. Not 80 (WotLK's cap) and
+ * not 100, despite `CharacterAdvancementData.json` carrying `RequiredLevel`
+ * values up to 100 -- those cover content outside Wildcard's range.
+ */
+export const LEVEL_CAP = 60;
+
 export type GrantKind = 'spell' | 'talent';
 
 export function grantAtLevel(level: number): GrantKind | null {

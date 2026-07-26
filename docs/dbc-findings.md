@@ -135,11 +135,41 @@ built from the card pool outward, not by filtering `Spell.dbc` down.
 Rarity (field 8): `COMMON` 1,546 · `UNCOMMON` 666 · `RARE` 2,426 · `EPIC` 1,948
 · `LEGENDARY` 1,024.
 
+### Verified against real cards
+
+The player named four cards they have slotted. All four resolve correctly, and
+the join is **unambiguous in every case**:
+
+| Card               | Spell ids with that name | In card pool | Family    | Expected  |
+| ------------------ | -----------------------: | -----------: | --------- | --------- |
+| `Cryotherapist`    |                        4 |            1 | `TALENT`  | talent ✓  |
+| `Endless Flames`   |                        2 |            1 | `TALENT`  | talent ✓  |
+| `Void Multi-shot`  |                        9 |            1 | `DEFAULT` | ability ✓ |
+| `Cloudburst Totem` |                        6 |            1 | `DEFAULT` | ability ✓ |
+
+**Spell names are not unique in `Spell.dbc`** — up to nine ids share one name —
+but exactly one is ever in the card pool. So `SkillCard.dbc` is not merely a
+filter, it is what disambiguates a name to a single spell id. Resolving a card
+name against `Spell.dbc` alone would pick the wrong row most of the time.
+
+This also independently confirms that string offset 0 means `DEFAULT_NORMAL`:
+Void Multi-shot reports grades `NORMAL+GOLDEN`, with NORMAL coming from the
+empty-string token.
+
+### Confirmed rules
+
+- Slots are **3 normal + 3 golden abilities, and independently 3 normal + 3
+  golden talents** — twelve cards, not six.
+- Level cap is **60**. Not WotLK's 80, and not the 100 that
+  `CharacterAdvancementData.json` `RequiredLevel` values reach. A full Wildcard
+  run therefore grants 26 spells and 25 talents.
+
 ### Open questions on cards
 
-- `LUCKY` is a third family the player did not describe. Does it use the same
-  slots, or its own? `src/domain/cards.ts` returns `null` for its slot limit
-  rather than guessing.
+- `LUCKY` is a third family the player does not recognise, likely a removed
+  feature. Its 565 spells **overlap** the other families rather than forming a
+  separate pool (Cloudburst Totem is both `DEFAULT` and `LUCKY`), so it is not a
+  separate card type so much as a leftover marker. `isSlottable` excludes it.
 - `SealedCardCosts.dbc` (9.9 KB) is unexamined.
 
 ## `Content/*.json` — structured data, no DBC parsing needed
