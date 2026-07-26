@@ -8,9 +8,14 @@
  * to fetch it from -- see CLAUDE.md.
  */
 
-export type CardFamily = 'DEFAULT' | 'TALENT' | 'LUCKY';
-export type CardGrade = 'NORMAL' | 'GOLDEN';
-export type CardRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+/**
+ * Card vocabulary comes from the domain, which documents what each value means
+ * and why `LUCKY` is excluded from the slottable pool. It used to be declared
+ * here as well; two independent copies of the same union is how they drift.
+ */
+export type { CardFamily, CardGrade, CardRarity } from '../domain/cards.ts';
+
+import type { CardFamily, CardGrade, CardRarity } from '../domain/cards.ts';
 
 /**
  * How firm this card's class attribution is.

@@ -205,9 +205,14 @@ these over DBC parsing wherever they cover the same ground.
 - `SkillCardData.json` (49,670 records: `Entry`, `Spell`, `IsGolden`, `IsLucky`)
   is a second view of the card system, but it resolves mostly to `Trait` rows,
   so it is **not** interchangeable with `SkillCard.dbc`. Prefer the DBC.
-- Also present: `SpellRankData.json`, `TradeSkillRecipeData.json`,
-  `SpellToSpellSuggestionData.json` (11 MB of spell synergy hints — likely
-  valuable for build advice later).
+- `SpellRankData.json` (13,311 records: `firstSpellId`, `spellId`, `rank`,
+  `level`) is a rank chain. Barely relevant to the card pool: only **288** pool
+  cards sit in a chain at all, and **285** of those are rank 1. So the pool is
+  already the top of the chain and there is nothing to collapse. Unused.
+- The four `*SuggestionData.json` files are player-behaviour aggregates — see
+  their own section below.
+- Also present: `TradeSkillRecipeData.json`, `ItemVariationData.json`,
+  `HandOfFateQuestData.json`, the `EnchantmentTo*` family.
 
 ### Classes are not the vanilla ten
 
@@ -322,6 +327,67 @@ any tag, and almost always just `Ability Type: Instant Cast`, which is noise on
 a passive talent. Tags are a strong signal for the classed majority and a weak
 one for the orphans.
 
+## `*SuggestionData.json` — real player behaviour, from the wrong mode
+
+Three files, all keyed by **`Spell.dbc` id** and all covering exactly the same
+2,447 spells, of which **1,163 are in the card pool**:
+
+| File                              |    Rows | Shape                                              |
+| --------------------------------- | ------: | -------------------------------------------------- |
+| `SpellToSpellSuggestionData.json` | 195,760 | `PeopleWhoPick`, `AlsoPick`, `RelevancyScore`      |
+| `SpellToRoleSuggestionData.json`  |   2,447 | `Spell`, `DamageScore`, `HealerScore`, `TankScore` |
+| `SpellToStatSuggestionData.json`  |   2,447 | `Spell`, `Strength/Agility/Intellect/Spirit` score |
+
+Extracted by `pnpm suggestions:build` into `data/suggestions.json`: 53,473 edges
+with both ends in the pool, 594 kB raw / 183 kB gzipped.
+
+### The join key is a spell id, verified
+
+Worth stating because this project keeps getting caught by join keys. 2,446 of
+2,447 ids appear in `CharacterAdvancementData.json`'s `Spells[]` values, versus
+only 1,186 matching an advancement row `ID`; ids run to **988,256**, far past the
+advancement `ID` range (max 35,426); and sampled ids resolve to sensible names
+(78 = Heroic Strike, 100 = Charge, 465 = Devotion Aura).
+
+### It is main-mode data, not Wildcard
+
+**Confirmed with the player 2026-07-26:** the "players who picked this also
+picked" UI appears in Ascension's main classless mode and **not** in Wildcard.
+Consistent with the coverage: every spell it mentions is in the main mode's pick
+index, and 1,284 of them are not slottable cards at all.
+
+The mtime is also **2026-02-08** — months behind the daily-updated DBCs. Unlike
+the DBCs these are static content files, not refreshed with the live season.
+
+So it is a **soft prior**: usable to promote a candidate, never to filter one
+out, and never to be stated as a mechanical interaction. The rules are written
+into the artifact's own `provenance` field so no consumer can lose them.
+
+### The graph is directed
+
+Only **13,950 of 53,473** in-pool edges are reciprocal. "People who pick A also
+pick B" genuinely does not imply the reverse, and symmetrising would fabricate
+evidence. A test asserts the asymmetry survives re-extraction.
+
+### Relevancy magnitude measures popularity, not strength
+
+Raw `RelevancyScore` spans **1..607**, and per-source out-degree runs 11..65
+(median 46). A high raw score mostly means the source spell is popular. So
+`coPickBoost()` normalises per source spell — each spell's own top edge is 1.0 —
+otherwise a card co-picked with something popular outranks a card that is the
+single most-picked companion of something niche. Scores are stored **raw** in the
+artifact so a different normalisation stays possible.
+
+Role and stat scores need the same treatment for the same reason: `roleLean()`
+reports fractions of a card's own total, not raw counts.
+
+### `AECost` does not apply to Wildcard
+
+**Confirmed with the player 2026-07-26:** there is no points budget on the 4
+starting abilities — free choice of any four. `AECost` / `AECost_Random` on every
+advancement row belong to the main mode's essence economy. Not extracted, not
+enforced.
+
 ## `Talent.dbc` is the old tree, not Wildcard's pool
 
 `Talent.dbc` (`patch-M`) holds 2,383 records across 23 fields, pointing at 37
@@ -348,9 +414,9 @@ sample makes distinct-value counts meaningless on a 40,855-row table.
 
 - Ascension-only tables with no stock counterpart, so no published layout exists
   at all: `SpellRank.dbc`, `SpellChargesCategory.dbc`, `ChrClassesRoles.dbc`.
-- `SpellToSpellSuggestionData.json` / `SpellSpellSuggestions.dbc` — 11 MB of
-  Ascension's own synergy data, still unexamined and the obvious next grounding
-  signal after tags.
+- `SpellSpellSuggestions.dbc` — the DBC counterpart to
+  `SpellToSpellSuggestionData.json`, which was examined and extracted instead
+  (see above). Worth a look only if the JSON's staleness becomes a problem.
 - Whether Wildcard's random-grant pool is itself a table, or is server-side.
   Resolved since: the 1,052 unclassified talents needed no further chasing — the
   game is classless, so a missing class is not a missing fact.

@@ -14,6 +14,8 @@ pnpm typecheck                # tsc --noEmit
 pnpm lint                     # eslint
 pnpm format                   # prettier --write
 
+pnpm catalog:build            # regenerate data/catalog.json (needs client/)
+pnpm suggestions:build        # regenerate data/suggestions.json (needs Data/Content)
 pnpm dbc:probe <file.dbc>     # classify every field of an unknown DBC table
 pnpm dbc:dump <file.dbc> [n]  # print the first n records as raw uint32s
 ```
@@ -84,6 +86,10 @@ The sources are identified and verified; what remains is joining them into a com
 **Build the catalog from the card pool outward.** `SkillCard.dbc` yields 3,092 slottable spells against `Spell.dbc`'s 208,727 rows. Filtering `Spell.dbc` down is the wrong direction — most of it is internal, NPC, and test entries the player can never hold.
 
 **Spell names are not unique.** Up to nine ids share a name in `Spell.dbc`, but exactly one is ever in the card pool. Resolve a card name _through_ `SkillCard.dbc`; resolving it against `Spell.dbc` directly picks the wrong row most of the time.
+
+**Ascension's player-pick data is a soft prior, never a filter.** `data/suggestions.json` carries a co-pick graph and role/stat leans derived from real player behaviour — but from the **main mode, not Wildcard** (confirmed with the player), covering only 38% of the card pool, from a source file months staler than the DBCs. It may promote a candidate, never demote one, and a recommendation may say "commonly picked together by Ascension players" but never "these synergise". The graph is directed; do not symmetrise it. See `src/data/suggestion-data.ts`.
+
+**The domain module owns rules, the data module owns contents.** `src/domain/` holds the Wildcard rules (grant schedule, `buildTotals()`, card vocabulary) with no I/O; `src/data/` holds the shape of what the extractors actually emit. `src/domain/catalog.ts` once also declared `Spell` / `Talent` / `Catalog` types describing fields nothing populated — they were deleted. Do not reintroduce a type for data the extractor does not produce.
 
 ## Working notes
 

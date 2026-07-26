@@ -7,7 +7,9 @@ then `docs/dbc-findings.md` for how the game data was derived.
 ## Where things stand
 
 **Milestone 1 (the data layer) is done.** The catalog exists, is committed, and
-the site loads it. 40 tests passing, clean `typecheck` and `lint`.
+the site loads it. Ascension's player-pick data is extracted alongside it, and
+the two competing catalog models are reconciled. 57 tests passing, clean
+`typecheck` and `lint`.
 
 `data/catalog.json` holds **all 3,092 slottable cards** — every one with a name,
 a full description, family/grade/rarity, and Ascension's own semantic tags. 1.6 MB
@@ -15,18 +17,21 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 
 ### What exists
 
-| Path                       | What it is                                                        |
-| -------------------------- | ----------------------------------------------------------------- |
-| `tools/dbc/reader.ts`      | WDBC (3.3.5a) reader. Tested, including failure modes.            |
-| `tools/dbc/probe.ts`       | Infers field types from data. `pnpm dbc:probe <file.dbc>`.        |
-| `tools/dbc/layout.ts`      | Verified field offsets for all six tables the catalog joins.      |
-| `tools/build-catalog.ts`   | **The extractor.** `pnpm catalog:build`.                          |
-| `data/catalog.json`        | **The committed catalog. The only data the site reads.**          |
-| `src/data/catalog-data.ts` | Typed loader + `abilityCards` / `talentCards`.                    |
-| `src/domain/catalog.ts`    | Spells, talents, 44 classes, grant schedule, `buildTotals()`.     |
-| `src/domain/cards.ts`      | Skill card families/grades/rarities, slot limits, loadout checks. |
-| `src/llm/`                 | Provider-agnostic chat interface + OpenAI-compatible adapter.     |
-| `docs/dbc-findings.md`     | **All derived game-data knowledge. Read this.**                   |
+| Path                          | What it is                                                        |
+| ----------------------------- | ----------------------------------------------------------------- |
+| `tools/dbc/reader.ts`         | WDBC (3.3.5a) reader. Tested, including failure modes.            |
+| `tools/dbc/probe.ts`          | Infers field types from data. `pnpm dbc:probe <file.dbc>`.        |
+| `tools/dbc/layout.ts`         | Verified field offsets for all six tables the catalog joins.      |
+| `tools/build-catalog.ts`      | **The extractor.** `pnpm catalog:build`.                          |
+| `data/catalog.json`           | **The committed catalog. The only data the site reads.**          |
+| `src/data/catalog-data.ts`    | Typed loader + `abilityCards` / `talentCards`.                    |
+| `tools/build-suggestions.ts`  | Player-pick enrichment. `pnpm suggestions:build`.                 |
+| `data/suggestions.json`       | Co-pick graph + role/stat leans. 594 kB, 183 kB gzipped.          |
+| `src/data/suggestion-data.ts` | Loader + `coPickBoost()` / `roleLean()`.                          |
+| `src/domain/catalog.ts`       | 44 class labels, grant schedule, `buildTotals()`.                 |
+| `src/domain/cards.ts`         | Skill card families/grades/rarities, slot limits, loadout checks. |
+| `src/llm/`                    | Provider-agnostic chat interface + OpenAI-compatible adapter.     |
+| `docs/dbc-findings.md`        | **All derived game-data knowledge. Read this.**                   |
 
 ### What does not exist yet
 
@@ -35,21 +40,20 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 - No scraper. `tools/scrape/` is empty, and is probably unnecessary: the client
   is updated daily with the live season.
 
-### Known wart: two competing catalog models
+### Resolved: the two competing catalog models
 
-`src/domain/catalog.ts` defines `Spell`, `Talent` and `Catalog` with fields the
-extractor does **not** populate — `resource`, `cooldownMs`, `castTimeMs`,
-`maxRank`, `requires`, `custom`, `provenance`, `season`. It was written before
-the data was in hand and is currently aspirational.
+`src/domain/catalog.ts` used to declare `Spell`, `Talent`, `Catalog`,
+`ResourceCost` and a `Provenance` union describing fields the extractor never
+populated. Nothing outside that file imported them, so they were **deleted**
+rather than half-filled — an aspirational type that looks authoritative invites
+code to depend on fields that do not exist.
 
-`src/data/catalog-data.ts` defines the shape that actually ships (`CatalogCard`,
-`CatalogFile`). **That is the real one.** `buildTotals()` / `grantAtLevel()` in
-the domain module are live and correct; its type definitions are not.
-
-Reconcile these before building on either — most cleanly by trimming the domain
-types down to what the catalog really carries, and extending the extractor only
-where a field turns out to be needed. Do not assume `Spell` or `Talent` describe
-anything on disk.
+The division now: `src/data/catalog-data.ts` owns the _contents_ of a card
+(`CatalogCard`, `CatalogFile`) and is generated from the client;
+`src/domain/catalog.ts` owns the _rules_ (grant schedule, `buildTotals()`,
+`PLAYER_CLASSES` as labels) and has no I/O. `CardFamily` / `CardGrade` /
+`CardRarity` are declared once, in `src/domain/cards.ts`, and re-exported by the
+data layer.
 
 ## What the catalog contains
 
@@ -86,19 +90,64 @@ routes already tried and ruled out.
 **Tags are the real signal.** 82% of cards carry them from Ascension's own index
 (`Role: Healer`, `Crowd Control: Silence`, `Ability School: Frost`, ...). They
 are class-independent, which is exactly right for a classless game, and they
-should shape whatever prompt gets written.
+should shape whatever prompt gets written. 136 distinct tags across 9 real
+categories; `Ability Type: Instant Cast` alone covers 2,358 cards, so tag
+frequency varies by two orders of magnitude and a naive tag match will be
+dominated by the useless ones.
+
+## The player-pick data — a soft prior, never a filter
+
+`data/suggestions.json` joins three `Data/Content` files to the card pool:
+
+| Source                            | Contributes                                    |
+| --------------------------------- | ---------------------------------------------- |
+| `SpellToSpellSuggestionData.json` | 53,473 directed co-pick edges over 1,163 cards |
+| `SpellToRoleSuggestionData.json`  | per-card damage/healer/tank pick counts        |
+| `SpellToStatSuggestionData.json`  | per-card str/agi/int/spirit pick counts        |
+
+This is aggregate behaviour of real Ascension players, and it is much better
+grounding for a "these go together" claim than anything a model would invent.
+Three caveats, all load-bearing:
+
+1. **It is main-mode data, not Wildcard.** Confirmed with the player: the co-pick
+   UI appears in Ascension's main classless mode, not in Wildcard. All 2,447
+   spells it covers are in `CharacterAdvancementData.json`; only 1,163 are in the
+   card pool.
+2. **Coverage is 38%** of the pool. A missing edge is absence of evidence, not
+   evidence against a card. `coPickBoost()` returns 0 for uncovered cards so it
+   can only promote, never demote. Do **not** filter on it.
+3. **The source lags.** Its mtime is 2026-02-08, months behind the daily-updated
+   DBCs.
+
+So a recommendation may say "commonly picked together by Ascension players". It
+may **not** say "these synergise" or imply a server-implemented interaction.
+
+The graph is **directed** — only 13,950 of 53,473 edges are reciprocal, so
+"people who pick A also pick B" really does not imply the reverse. Do not
+symmetrise it; a test guards this. Scores are stored raw because the right
+normalisation depends on the query: `coPickBoost()` normalises per source spell
+(each spell's top edge = 1.0), because raw relevancy magnitude tracks how
+_popular_ the source spell is, not how strong the association is.
+
+`SpellRankData.json` (13,311 rows, `firstSpellId` → ranks) is identified but
+unused. Only 288 pool cards sit in a rank chain and 285 of those are rank 1, so
+it is not on the critical path.
 
 ## The next task
 
-**The recommendation flow.** The data gate is passed, so this is now unblocked.
+**The retrieval step**, then the prompt. The data gate is passed and the two
+catalog models are reconciled, so this is unblocked.
 
 Suggested order:
 
 1. **A retrieval step before the prompt.** 3,092 cards with descriptions will not
    fit a context window, and stuffing them would be the wrong shape anyway.
-   Filter by tags and text against the player's stated idea, then pass a
-   few dozen candidates. Tags are the cheap, high-precision filter — and since
-   the game is classless, they are the _only_ sound one. Never narrow by class.
+   Score by tags and description text against the player's stated idea, then pass
+   a few dozen candidates. Tags are the cheap, high-precision signal — and since
+   the game is classless, the only sound one to _narrow_ on. Never narrow by
+   class. Weight tags by inverse frequency or `Instant Cast` will swamp
+   everything. Then layer `coPickBoost()` on top of anything the player already
+   holds, as a tie-breaker only — see the caveats above.
 2. **A prompt that cannot confabulate.** The model picks from the candidates it
    was handed; anything it names that is not in the catalog is rejected before
    display, not shown with a caveat.
@@ -107,10 +156,6 @@ Suggested order:
    actionable advice; the level grants are random.
 4. **Then the UI**, once there is something real to render. A framework is a live
    option at that point.
-
-Worth doing alongside: examine `SpellToSpellSuggestionData.json` (11 MB of
-Ascension's own spell-synergy data). If it is meaningful in game it grounds
-synergy claims far better than letting the model invent them.
 
 ## Decisions already made — do not relitigate
 
@@ -152,21 +197,25 @@ synergy claims far better than letting the model invent them.
 ## Open questions for the player
 
 - Does a season reset invalidate the card pool, or only the roll tables?
-- Is there a **cost budget** on the 4 starting abilities? Class restrictions are
-  ruled out (the game is classless), but `AECost` / `AECost_Random` in
-  `CharacterAdvancementData.json` still hints at a points budget, and if one
-  exists it is a hard constraint the advisor has to respect.
 
 ### Answered
 
 - **Are cards class-restricted?** No. The game is truly classless; every spell
   and card is class-agnostic. Confirmed by the player 2026-07-26.
+- **Is there a cost budget on the 4 starting abilities?** No — free choice of any
+  four. `AECost` / `AECost_Random` in `CharacterAdvancementData.json` belong to
+  the main mode's essence economy and do not apply to Wildcard prestige. Not
+  extracted, not enforced. Confirmed by the player 2026-07-26.
+- **Does the game surface "players who picked this also picked"?** Only in the
+  main mode, not in Wildcard. Hence the soft-prior treatment above. Confirmed by
+  the player 2026-07-26.
 
 ## Commands
 
 ```bash
 pnpm dev / build / test / typecheck / format
 pnpm catalog:build             # regenerate data/catalog.json (needs client/)
+pnpm suggestions:build         # regenerate data/suggestions.json (needs Data/Content)
 pnpm dbc:probe <file.dbc>      # classify fields of an unknown table
 pnpm dbc:dump <file.dbc> [n]   # raw uint32 records
 rtk proxy "npx eslint ."       # lint, bypassing the RTK hook

@@ -15,7 +15,8 @@
     "format": "prettier --write .",
     "dbc:probe": "tsx tools/dbc/cli.ts probe",
     "dbc:dump": "tsx tools/dbc/cli.ts dump",
-    "catalog:build": "tsx tools/build-catalog.ts"
+    "catalog:build": "tsx tools/build-catalog.ts",
+    "suggestions:build": "tsx tools/build-suggestions.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

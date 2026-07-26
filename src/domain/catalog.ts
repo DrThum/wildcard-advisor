@@ -1,55 +1,22 @@
 /**
- * The domain model for Wildcard Mode.
+ * The rules of Wildcard Mode: the grant schedule, and what a finished build
+ * holds. No I/O, and deliberately no description of the catalog's *contents* --
+ * that shape lives in `src/data/catalog-data.ts`, which is generated from the
+ * client and is the single authority on what a card actually carries.
  *
  * A build in Wildcard is not chosen, it is assembled from what the character
  * was dealt: a random spell at every even level and a random talent at every
- * odd level from 10 onward. So the model's centre of gravity is the *pool* of
- * things a character could hold, and the rules that decide whether a proposed
- * combination is coherent.
+ * odd level from 10 onward. The player's leverage is entirely at prestige --
+ * the 4 chosen starting abilities and the 12 slotted cards.
+ *
+ * This file once also declared `Spell`, `Talent`, `Catalog`, `ResourceCost` and
+ * a `Provenance` union, written before any data was in hand and describing
+ * fields the extractor never populated. They were removed rather than
+ * half-filled: an aspirational type that looks authoritative is worse than no
+ * type, because it invites code to depend on fields that do not exist.
  */
 
 export type SpellId = number & { readonly __brand: 'SpellId' };
-export type TalentId = number & { readonly __brand: 'TalentId' };
-
-/**
- * Which source a fact came from. Recorded per entry because the two sources
- * disagree in predictable ways: the client files describe mechanics exactly
- * but predate any server-side change, while the server's own database is
- * authoritative on what actually exists this season.
- */
-export type Provenance = 'client-dbc' | 'ascension-web' | 'manual';
-
-export interface Entry {
-  readonly provenance: Provenance;
-  /** Season this was captured for; data has a shelf life. */
-  readonly season: string;
-}
-
-export interface Spell extends Entry {
-  readonly id: SpellId;
-  readonly name: string;
-  readonly description: string;
-  readonly rank: string | null;
-  /** Null when the spell is not tied to a class (many Wildcard rolls are not). */
-  readonly class: PlayerClass | null;
-  readonly resource: ResourceCost | null;
-  readonly cooldownMs: number | null;
-  readonly castTimeMs: number | null;
-  /** True when this does not exist in stock 3.3.5a -- Ascension's own content. */
-  readonly custom: boolean;
-}
-
-export interface Talent extends Entry {
-  readonly id: TalentId;
-  readonly name: string;
-  readonly description: string;
-  readonly maxRank: number;
-  readonly class: PlayerClass | null;
-  readonly tree: string | null;
-  /** Talents this one requires before it can be taken. */
-  readonly requires: readonly TalentId[];
-  readonly custom: boolean;
-}
 
 /**
  * Ascension's classes, taken verbatim from `CharacterAdvancementData.json`.
@@ -107,21 +74,13 @@ export const PLAYER_CLASSES = [
   'WitchHunter',
 ] as const;
 
+/**
+ * A label, never a constraint. A catalog card's `class` is typed `string | null`
+ * rather than `PlayerClass`, because the skill-line fallback yields skill-line
+ * names that are not in this list at all -- and because the game is classless,
+ * so nothing may branch on the value.
+ */
 export type PlayerClass = (typeof PLAYER_CLASSES)[number];
-
-export interface ResourceCost {
-  readonly kind: 'mana' | 'rage' | 'energy' | 'runic-power' | 'health' | 'focus';
-  readonly amount: number;
-  /** True when `amount` is a percentage of maximum rather than a flat value. */
-  readonly percentage: boolean;
-}
-
-export interface Catalog {
-  readonly season: string;
-  readonly capturedAt: string;
-  readonly spells: readonly Spell[];
-  readonly talents: readonly Talent[];
-}
 
 /** The Wildcard grant schedule: spells on even levels, talents on odd, from 10. */
 export const WILDCARD_FIRST_LEVEL = 10;
