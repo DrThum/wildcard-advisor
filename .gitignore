@@ -8,3 +8,6 @@ client/
 *.dbc
 *.MPQ
 *.mpq
+
+# Serena MCP server workspace cache. Per-machine, not project state.
+.serena/
