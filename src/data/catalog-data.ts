@@ -1,0 +1,82 @@
+/**
+ * The site's access to the committed catalog.
+ *
+ * The catalog is ~1.6 MB, so it is referenced as a build-time *asset* rather
+ * than imported as a module: `new URL(..., import.meta.url)` makes Vite emit
+ * the JSON as a hashed file and hand back its URL, keeping it out of the JS
+ * bundle while still baking it into the deployed artifact. There is no backend
+ * to fetch it from -- see CLAUDE.md.
+ */
+
+export type CardFamily = 'DEFAULT' | 'TALENT' | 'LUCKY';
+export type CardGrade = 'NORMAL' | 'GOLDEN';
+export type CardRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+
+/**
+ * How firm this card's class attribution is.
+ *
+ * `none` covers about a third of the pool -- overwhelmingly TALENT-family
+ * cards that Ascension's own advancement data never mentions. That is not a
+ * gap to paper over: these cards are real and fully described, they simply are
+ * not filed under a class, so anything keyed on class must treat them as
+ * unclassified rather than assume one.
+ */
+export type ClassSource = 'advancement' | 'skill-line' | 'none';
+
+export interface CatalogCard {
+  readonly spell: number;
+  readonly name: string;
+  readonly rank: string | null;
+  readonly description: string;
+  readonly families: readonly CardFamily[];
+  readonly grades: readonly CardGrade[];
+  readonly rarities: readonly CardRarity[];
+  readonly class: string | null;
+  readonly tab: string | null;
+  readonly classSource: ClassSource;
+  readonly requiredLevel: number | null;
+  readonly quality: string | null;
+  /** Qualified tag labels from Ascension's own index, e.g. `Role: Healer`. */
+  readonly tags: readonly string[];
+}
+
+export interface CatalogFile {
+  readonly capturedAt: string;
+  readonly sourceModifiedAt: string;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly cards: readonly CatalogCard[];
+}
+
+const CATALOG_URL = new URL('../../data/catalog.json', import.meta.url).href;
+
+let cached: Promise<CatalogFile> | undefined;
+
+/**
+ * Fetches and caches the catalog.
+ *
+ * Failure is loud on purpose. A silently empty catalog would let the advisor
+ * recommend spells it has no evidence exist, which is the exact failure this
+ * project is built to avoid.
+ */
+export function loadCatalog(): Promise<CatalogFile> {
+  cached ??= fetch(CATALOG_URL).then(async (res) => {
+    if (!res.ok) {
+      throw new Error(`catalog fetch failed: ${res.status} ${res.statusText}`);
+    }
+    const data = (await res.json()) as CatalogFile;
+    if (!Array.isArray(data.cards) || data.cards.length === 0) {
+      throw new Error('catalog loaded but contains no cards; the build produced a bad artifact');
+    }
+    return data;
+  });
+  return cached;
+}
+
+/** Ability cards. `LUCKY` is excluded; it is not slottable (see domain/cards.ts). */
+export function abilityCards(catalog: CatalogFile): CatalogCard[] {
+  return catalog.cards.filter((c) => c.families.includes('DEFAULT'));
+}
+
+export function talentCards(catalog: CatalogFile): CatalogCard[] {
+  return catalog.cards.filter((c) => c.families.includes('TALENT'));
+}

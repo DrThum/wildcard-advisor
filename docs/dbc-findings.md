@@ -217,12 +217,131 @@ the ten retail classes; that was wrong and is now generated from this list.
 `RequiredLevel` values run to **100**, so the level cap is not WotLK's 80.
 Unconfirmed — worth checking in game.
 
+## Class attribution — resolved, and it is only partial
+
+The open question from the previous milestone was whether the 3,092 card-pool
+spells join cleanly to `Ability`/`Talent` rows in `CharacterAdvancementData.json`.
+**They do — but the file only covers 43% of the pool.**
+
+Re-running the join restricted to `SkillCard.dbc`'s 3,092 spells (rather than
+`SkillCardData.json`'s 12,404) produces **zero `Trait` matches**, which confirms
+the earlier `Trait`-heavy result was purely an artefact of the wrong card set:
+
+| `Type`          | Cards |
+| --------------- | ----: |
+| `Talent`        |   682 |
+| `Ability`       |   505 |
+| `TalentAbility` |   144 |
+| `Trait`         | **0** |
+
+Family agrees with type: `TALENT` cards resolve to `Talent` rows 681/682 times,
+`DEFAULT` cards to `Ability`/`TalentAbility`.
+
+### Coverage, source by source
+
+| Source                            | Cards |   % |
+| --------------------------------- | ----: | --: |
+| `CharacterAdvancementData.json`   | 1,331 | 43% |
+| `SkillLineAbility.dbc` (fallback) |   709 | 23% |
+| **Neither — no class anywhere**   | 1,052 | 34% |
+
+The 1,052 are **almost entirely `TALENT`-family** (1,050 of them). They are not
+junk: every one has a real name and a full description in `Spell.dbc`
+("Gul'dan's Chosen", "Insatiable Blood", "Frenzied Unholy Presence"). Ascension
+simply does not file them under a class.
+
+Routes that were tried and **do not** close the gap, so do not retry them:
+
+- **`SpellRankData.json` rank chains** — only 19 of the orphans appear at all,
+  none at rank > 1.
+- **Name matching against `CharacterAdvancementData.Name`** — recovers 174, but
+  only 26 unambiguously, and 59 land back on `Trait` rows. Unusable.
+- **`SkillCardData.json` via the item `Entry`** — recovers 132 of 1,761. Its
+  `Spell` field is a genuine `Spell.dbc` id (20,674 of its rows resolve as one)
+  and only 1,159 resolve as advancement ids, so the "it's really a CAD id"
+  theory is dead. This file remains the wrong source.
+- **A brute-force scan of every DBC in `patch-M/S/T`** for a column covering the
+  orphans — the only 100% hits are `ItemStat.dbc` and friends, where item ids
+  merely span the same numeric range. Coincidence, not a join.
+
+**This is not a blocker.** Class is not what makes a recommendation valid on this
+server — Ascension is classless, and Wildcard grants roll across the whole pool
+regardless of origin class. Validity requires that a spell _exists and is
+slottable_, which `SkillCard.dbc` + `Spell.dbc` establish for 100% of the pool.
+Class is an optional filter, so the catalog carries a `classSource` field
+(`advancement` | `skill-line` | `none`) rather than guessing.
+
+Where both sources exist they **agree in every case checked** — Tranquilizing
+Shot is Hunter in both, Starsurge Druid, Elemental Blast Shaman, and so on.
+That agreement is what justifies using the skill line as a fallback at all.
+
+## `SpellTags.dbc` — Ascension's own semantic index
+
+The best grounding signal found so far, and it was not on the radar before.
+`SpellTags.dbc` (`patch-S`, 488,662 x 3) joins spells to 200 named tags in
+`SpellTagTypes.dbc` (`patch-S`, 200 x 61). **2,535 of 3,092 cards (82%) carry
+tags.**
+
+| Table           | Field | Meaning                              |
+| --------------- | ----- | ------------------------------------ |
+| `SpellTags`     | 0     | row id (unique — _not_ the join key) |
+| `SpellTags`     | 1     | spell id                             |
+| `SpellTags`     | 2     | tag id                               |
+| `SpellTagTypes` | 0     | tag id                               |
+| `SpellTagTypes` | 26    | icon path                            |
+| `SpellTagTypes` | 27    | bare name                            |
+| `SpellTagTypes` | 44    | `Category: Name` label               |
+
+Field 0 of `SpellTags` being a row id is the trap: it is unique across all
+488,662 records, so joining on it silently produces nothing.
+
+Use field 44, not field 27. The bare names **collide across categories** —
+`Magic` is both an ability type and a dispel type, `Frost` both a school and a
+Death Knight spec. The qualified label disambiguates.
+
+Categories present: `Crowd Control` (~25 tags), `Ability Type`, `Ability School`,
+`Ability Category`, `Class`, `<Class>: <Spec>`, `Role`, `Power Type`,
+`Cooldowns`, `Target Type`, `Dispel`, `Buffs`, `Debuffs`, `Utility`.
+
+Cloudburst Totem, for example, tags as `Role: Healer`, `Ability Type: Direct
+Heal`, `Ability Type: Instant Cast`, `Target Type: AoE (Area of Effect)`,
+`Power Type: Mana Cost`, `Cooldowns: Healer Cooldowns`, `Class: Shaman`,
+`Shaman: Restoration`.
+
+**Caveat:** tags do _not_ rescue the unclassified 1,052. Only 71% of them carry
+any tag, and almost always just `Ability Type: Instant Cast`, which is noise on
+a passive talent. Tags are a strong signal for the classed majority and a weak
+one for the orphans.
+
+## `Talent.dbc` is the old tree, not Wildcard's pool
+
+`Talent.dbc` (`patch-M`) holds 2,383 records across 23 fields, pointing at 37
+tabs in `TalentTab.dbc` (`Frost`, `Arcane`, `Arms`, `Protection`...). Field 1 is
+the tab id, fields 4-8 the spell ranks. This is the **classic WotLK talent
+tree**, not the 1,750-card Wildcard talent pool, and it does not cover the
+orphans. Not useful for the catalog.
+
+## `SkillLineAbility.dbc` layout
+
+Derived by scanning full columns rather than the probe's 512-row sample — the
+sample makes distinct-value counts meaningless on a 40,855-row table.
+
+| Field | Meaning     | Evidence                                     |
+| ----- | ----------- | -------------------------------------------- |
+| 0     | `Id`        | unique across all 40,855 records             |
+| 1     | `SkillLine` | 100% of values are valid `SkillLine.dbc` ids |
+| 2     | `Spell`     | 100% of values are valid `Spell.dbc` ids     |
+| 4     | class mask  | 70 distinct values, flag-shaped              |
+
+`SkillLine.dbc` (872 x 56) names them at field 3.
+
 ## Not yet derived
 
-- `Talent.dbc` (`patch-M`, 219 KB vs 80 KB stock) and `TalentTab.dbc`.
-- `SkillLineAbility.dbc` (`patch-M`, 2.3 MB vs 572 KB) — maps spells to classes,
-  needed for the `class` field on a spell.
 - Ascension-only tables with no stock counterpart, so no published layout exists
-  at all: `SpellRank.dbc`, `SpellSpellSuggestions.dbc`, `SpellChargesCategory.dbc`,
-  `ChrClassesRoles.dbc`.
+  at all: `SpellRank.dbc`, `SpellChargesCategory.dbc`, `ChrClassesRoles.dbc`.
+- `SpellToSpellSuggestionData.json` / `SpellSpellSuggestions.dbc` — 11 MB of
+  Ascension's own synergy data, still unexamined and the obvious next grounding
+  signal after tags.
 - Whether Wildcard's random-grant pool is itself a table, or is server-side.
+- Whether the 1,052 unclassified talents are genuinely class-agnostic in game,
+  or are filed somewhere the client does not ship. **Worth asking the player.**
