@@ -1,0 +1,198 @@
+import { describe, expect, it } from 'vitest';
+
+import type { CatalogCard } from '../data/catalog-data.ts';
+import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
+import type { AdviceProblem } from '../advisor/response.ts';
+import {
+  cardTitle,
+  candidatesById,
+  evidenceNotes,
+  familyLabel,
+  originLabel,
+  problemHeadline,
+  searchCards,
+  shortlistLine,
+  slotCount,
+  usageLine,
+} from './view-model.ts';
+
+function card(overrides: Partial<CatalogCard> = {}): CatalogCard {
+  return {
+    spell: 116,
+    name: 'Frostbolt',
+    rank: null,
+    description: 'Launches a bolt of frost.',
+    families: ['DEFAULT'],
+    grades: ['NORMAL'],
+    rarities: ['COMMON'],
+    class: null,
+    tab: null,
+    classSource: 'none',
+    requiredLevel: null,
+    quality: null,
+    tags: [],
+    ...overrides,
+  };
+}
+
+function candidate(overrides: Partial<Candidate> = {}): Candidate {
+  return {
+    card: card(),
+    score: 1,
+    matchedTerms: [],
+    matchedTags: [],
+    coPick: 0,
+    ...overrides,
+  };
+}
+
+describe('cardTitle', () => {
+  it('appends the rank when there is one', () => {
+    expect(cardTitle(card({ rank: 'Rank 3' }))).toBe('Frostbolt (Rank 3)');
+    expect(cardTitle(card())).toBe('Frostbolt');
+  });
+});
+
+describe('originLabel', () => {
+  it('is null for a card with no class, which is normal and not missing data', () => {
+    expect(originLabel(card())).toBeNull();
+  });
+
+  it('joins class and tab when both are known', () => {
+    expect(originLabel(card({ class: 'Frost Mage', tab: 'Frost' }))).toBe('Frost Mage · Frost');
+    expect(originLabel(card({ class: 'Frost Mage' }))).toBe('Frost Mage');
+  });
+});
+
+describe('searchCards', () => {
+  const pool = [
+    card({ spell: 1, name: 'Frostbolt' }),
+    card({ spell: 2, name: 'Frostbolt Volley' }),
+    card({ spell: 3, name: 'Ice Lance' }),
+    card({ spell: 4, name: 'Improved Frostbolt' }),
+  ];
+
+  it('ignores a query too short to be a name', () => {
+    expect(searchCards(pool, 'f')).toEqual([]);
+    expect(searchCards(pool, '  ')).toEqual([]);
+  });
+
+  it('puts prefix matches before substring matches, shortest first', () => {
+    expect(searchCards(pool, 'frostb').map((c) => c.name)).toEqual([
+      'Frostbolt',
+      'Frostbolt Volley',
+      'Improved Frostbolt',
+    ]);
+  });
+
+  it('is case-insensitive and honours the limit', () => {
+    expect(searchCards(pool, 'ICE').map((c) => c.name)).toEqual(['Ice Lance']);
+    expect(searchCards(pool, 'frost', 2)).toHaveLength(2);
+  });
+});
+
+describe('familyLabel', () => {
+  it('names every slot a card can fill', () => {
+    expect(familyLabel(card())).toBe('ability');
+    expect(familyLabel(card({ families: ['TALENT'] }))).toBe('talent');
+    expect(familyLabel(card({ families: ['DEFAULT', 'TALENT'] }))).toBe('ability / talent');
+    expect(familyLabel(card({ families: ['LUCKY'] }))).toBe('unslottable');
+  });
+});
+
+describe('candidatesById', () => {
+  it('indexes both families into one lookup', () => {
+    const retrieval: RetrievalResult = {
+      abilities: [candidate({ card: card({ spell: 10 }) })],
+      talents: [candidate({ card: card({ spell: 20, families: ['TALENT'] }) })],
+      terms: ['frost'],
+    };
+    expect([...candidatesById(retrieval).keys()]).toEqual([10, 20]);
+  });
+});
+
+describe('evidenceNotes', () => {
+  it('reports tags and matched terms', () => {
+    const notes = evidenceNotes(
+      candidate({ matchedTags: ['Ability School: Frost'], matchedTerms: ['frost', 'freez'] }),
+    );
+    expect(notes).toEqual(['tagged Ability School: Frost', 'matched "frost", "freez"']);
+  });
+
+  it('describes the co-pick prior as behaviour, never as synergy', () => {
+    const notes = evidenceNotes(candidate({ matchedTerms: ['frost'], coPick: 0.5 }));
+    expect(notes.at(-1)).toBe('commonly picked together by Ascension players');
+    expect(notes.join(' ')).not.toMatch(/synerg/i);
+  });
+
+  it('says so when the prior alone put a card on the shortlist', () => {
+    // score 0 with a non-zero coPick is retrieval's own signal for the
+    // "I hold these, what else?" mode -- nothing in the text matched.
+    const notes = evidenceNotes(candidate({ score: 0, coPick: 0.8 }));
+    expect(notes).toEqual([
+      'shortlisted because it is commonly picked together with cards you hold by Ascension players',
+    ]);
+  });
+
+  it('has nothing to say about a card with no recorded evidence', () => {
+    expect(evidenceNotes(candidate())).toEqual([]);
+  });
+});
+
+describe('slotCount', () => {
+  it('shows the count even when the group is full, so a short group is legible', () => {
+    expect(slotCount(4, 4)).toBe('4 / 4');
+    expect(slotCount(5, 6)).toBe('5 / 6');
+  });
+});
+
+describe('problemHeadline', () => {
+  const problem = (kind: AdviceProblem['kind']): AdviceProblem => ({
+    kind,
+    group: 'abilityCards',
+    message: 'x',
+  });
+
+  it('is null for a clean reply', () => {
+    expect(problemHeadline([])).toBeNull();
+  });
+
+  it('counts dropped picks, singular and plural', () => {
+    expect(problemHeadline([problem('unknown-spell')])).toBe(
+      '1 pick from the model was dropped: it did not resolve to a card on the shortlist.',
+    );
+    expect(problemHeadline([problem('unknown-spell'), problem('name-mismatch')])).toBe(
+      '2 picks from the model were dropped: they did not resolve to a card on the shortlist.',
+    );
+  });
+
+  it('reports a short group without implying anything was dropped', () => {
+    expect(problemHeadline([problem('wrong-count')])).toBe(
+      'The model returned fewer picks than there are slots. Nothing was invented to fill them.',
+    );
+  });
+
+  it('does not count the short-group report as a dropped pick', () => {
+    const headline = problemHeadline([problem('duplicate'), problem('wrong-count')]);
+    expect(headline).toMatch(/^1 pick /);
+  });
+});
+
+describe('usageLine', () => {
+  it('is null when the provider reported no usage', () => {
+    expect(usageLine(null)).toBeNull();
+    expect(usageLine({ inputTokens: 4012, outputTokens: 700 })).toBe('4012 tokens in, 700 out');
+  });
+});
+
+describe('shortlistLine', () => {
+  it('names the terms the shortlist came from', () => {
+    const line = shortlistLine({ abilities: [candidate()], talents: [], terms: ['frost', 'nova'] });
+    expect(line).toBe('1 ability and 0 talent candidates, from search terms "frost", "nova".');
+  });
+
+  it('credits the held cards when the idea carried no terms', () => {
+    const line = shortlistLine({ abilities: [], talents: [candidate()], terms: [] });
+    expect(line).toBe('0 ability and 1 talent candidates, from the cards you already hold.');
+  });
+});

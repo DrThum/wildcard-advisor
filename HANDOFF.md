@@ -10,9 +10,10 @@ then `docs/dbc-findings.md` for how the game data was derived.
 the site loads it. Ascension's player-pick data is extracted alongside it, and
 the two competing catalog models are reconciled.
 
-**Retrieval and the prompt layer are done too.** A recommendation can be
-generated and validated end to end; the only thing missing between a player and
-an answer is the UI. 119 tests passing, clean `typecheck` and `lint`.
+**Retrieval, the prompt layer and the UI are done too.** A player can type an
+idea, name cards they hold, configure a provider, and get a rendered loadout with
+its evidence. 139 tests passing, clean `typecheck`, `lint` and `build`. What has
+_not_ happened is a call against a live model.
 
 `data/catalog.json` holds **all 3,092 slottable cards** — every one with a name,
 a full description, family/grade/rarity, and Ascension's own semantic tags. 1.6 MB
@@ -39,14 +40,23 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 | `src/domain/catalog.ts`       | 44 class labels, grant schedule, `buildTotals()`.                  |
 | `src/domain/cards.ts`         | Skill card families/grades/rarities, slot limits, loadout checks.  |
 | `src/llm/`                    | Provider-agnostic chat interface + OpenAI-compatible adapter.      |
+| `src/ui/app.ts`               | **The page.** Loads data, builds the index, runs a query.          |
+| `src/ui/view-model.ts`        | The UI's pure half: labels, search, evidence phrasing. Tested.     |
+| `src/ui/advice-view.ts`       | Renders the loadout, the rejections and the shortlist.             |
+| `src/ui/settings-pane.ts`     | Provider / model / key, stored in this browser only.               |
+| `src/ui/held-picker.ts`       | "Cards I already hold" — name search over the pool.                |
 | `docs/dbc-findings.md`        | **All derived game-data knowledge. Read this.**                    |
 
 ### What does not exist yet
 
-- The UI is still a placeholder — it prints catalog counts and nothing more.
-  `advise()` has never been called from the browser, and no real provider call
-  has been made: the pipeline is verified against a fake provider and by
-  inspecting the generated prompt, not against a live model.
+- **No call has been made against a live provider.** The pipeline is verified
+  against a fake provider, by inspecting the generated prompt, and by building
+  and serving the page — not against a real model. This is the next thing worth
+  doing, and the first place prompt adherence (JSON shape, whether all 16 slots
+  get filled, whether the model stays on the shortlist) gets a real test.
+- The UI is unexercised in a browser beyond the build: there is no DOM test
+  environment in the project (no jsdom/happy-dom), so `src/ui/` is tested only
+  through its pure view-model layer.
 - No scraper. `tools/scrape/` is empty, and is probably unnecessary: the client
   is updated daily with the live season.
 
@@ -223,23 +233,52 @@ the player owns, not which spell deserves the better slot. The prompt asks for
 6 ability and 6 talent picks in priority order and says so, because inventing a
 reason to prefer a golden slot would be inventing a mechanic.
 
+## The UI — done
+
+`src/ui/` is vanilla TS, one module per concern, mounted by `src/main.ts`. Still
+no framework; the page is a form and a report, and nothing in it yet argues for
+one.
+
+- **`app.ts`** owns the wiring and all the state there is: catalog, index,
+  suggestions, held cards, one in-flight request. The catalog and the BM25 index
+  are built once at load (the index is ~54 ms) and kept, so a query is
+  milliseconds and only the model call is slow. Catalog failure disables the
+  form and says why; **suggestions failure does not** — the prior is enrichment,
+  so the page falls back to text-only ranking and says so in the status line.
+- **`view-model.ts`** is the UI's pure half — labels, name search, evidence
+  phrasing — extracted so it can be tested in plain Node. There is no jsdom in
+  this project, and adding one to assert on text content would be paying a
+  dependency for what a pure function gives away. 20 tests, including one that
+  guards the co-pick wording against the word "synergise".
+- **`advice-view.ts`** renders three groups with a `4 / 4`-style slot count (shown
+  even when full, so a short group reads as short rather than as a bug), every
+  pick with its `why`, its description and its matched tags, then
+  `advice.problems` under a "What was rejected" heading, then the whole shortlist
+  in a `<details>`. Descriptions go through `describeForPrompt()` — the player
+  sees the same collapsed `X` templates the model did, because they are the one
+  who would otherwise read "Deals X to X damage" as a number.
+- **`settings-pane.ts`** explains why a static site is asking for an API key,
+  renders the stored key masked, and treats an empty key field as "leave it
+  alone" rather than "clear it" (there is an explicit _Forget key_).
+- **`held-picker.ts`** searches the pool by name substring, not through the BM25
+  index: the index answers "what fits this idea", this control answers "find the
+  card I am thinking of".
+- **`dom.ts`** is a five-line `h()` helper. Everything sets `textContent`;
+  nothing builds markup from strings, because card text and model prose both come
+  from outside this codebase.
+
 ## The next task
 
-**The UI.** Everything behind it works; nothing renders it.
+**One real call against a live provider.** Everything so far is tested against a
+fake, so the first genuine reply is where prompt adherence (JSON shape, whether
+it fills all 16 slots, whether it stays on the list) gets its first real test —
+and the UI already surfaces every way it can go wrong.
 
-1. **An idea box, a held-cards picker, and a settings pane** for the provider and
-   key. `advise(provider, index, catalog, options)` is the whole entry point.
-2. **Render the loadout and its evidence.** `AdviceResult` carries the shortlist
-   alongside the advice, and each candidate its `matchedTags` — the player should
-   be able to see why a card was on the table.
-3. **Show `advice.problems`.** They are how a bad reply becomes visible instead
-   of silent.
-4. A framework is a live option at this point.
-
-Worth doing early: one real call against a live provider. Everything so far is
-tested against a fake, so the first genuine reply is where prompt adherence
-(JSON shape, whether it fills all 16 slots, whether it stays on the list) gets
-its first real test.
+Then, in rough order: whether the shortlist limit (30 per family, ~4k tokens)
+wants tuning against real replies; talent shortlist quality, which is the known
+weak spot since talent cards mostly lack tags; and a deploy workflow for GitHub
+Pages (`base` is already wired to `/wildcard-advisor/`, overridable with
+`BASE_PATH`).
 
 ## Decisions already made — do not relitigate
 

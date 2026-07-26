@@ -1,0 +1,180 @@
+/**
+ * Rendering a validated loadout, and showing its working.
+ *
+ * Three things are non-negotiable here, and all three are about not overstating
+ * what the app knows:
+ *
+ * - **`advice.problems` is always shown.** Rejected picks are how a bad reply
+ *   becomes visible instead of silent, so they get a labelled block rather than
+ *   a console line.
+ * - **Groups are never padded.** A group with five of six picks renders as five
+ *   and says so; the validator already refused to invent a sixth.
+ * - **Every pick carries its evidence.** The shortlist and each candidate's
+ *   matched tags come back alongside the advice precisely so the player can see
+ *   why a card was on the table, rather than taking the model's word for it.
+ */
+
+import { ABILITY_CARD_PICKS, STARTING_ABILITIES, TALENT_CARD_PICKS } from '../advisor/prompt.ts';
+import { describeForPrompt } from '../advisor/prompt.ts';
+import type { AdviceResult } from '../advisor/advise.ts';
+import type { AdviceGroup, AdvicePick } from '../advisor/response.ts';
+import type { Candidate } from '../retrieval/retrieve.ts';
+import { h } from './dom.ts';
+import {
+  GROUP_LABELS,
+  cardTitle,
+  candidatesById,
+  evidenceNotes,
+  originLabel,
+  problemHeadline,
+  shortlistLine,
+  slotCount,
+  usageLine,
+} from './view-model.ts';
+
+/**
+ * The description shown to the player is the same one shown to the model.
+ *
+ * `describeForPrompt` collapses the client's `${...}` template syntax to a
+ * literal `X` instead of deleting it, so "Deals X to X damage" is visibly a
+ * template rather than reading as a finished claim about a number. That is
+ * exactly as important on screen as it is in a prompt -- the player is the one
+ * who would otherwise believe it.
+ */
+const describe = describeForPrompt;
+
+const SLOTS: Readonly<Record<AdviceGroup, number>> = {
+  startingAbilities: STARTING_ABILITIES,
+  abilityCards: ABILITY_CARD_PICKS,
+  talentCards: TALENT_CARD_PICKS,
+};
+
+const GROUP_NOTES: Readonly<Record<AdviceGroup, string>> = {
+  startingAbilities: 'Chosen outright at prestige, before the run starts.',
+  abilityCards:
+    'Slotted cards that guarantee these abilities during the run, in priority order. ' +
+    'Three normal and three golden slots hold the same spells — golden is only rarer to own, ' +
+    'so which copy you have decides the split.',
+  talentCards:
+    'Slotted talent cards, in priority order. Same three-and-three split, and the same reason.',
+};
+
+export function renderAdvice(result: AdviceResult): HTMLElement {
+  const { advice, retrieval, usage } = result;
+  const candidates = candidatesById(retrieval);
+  const headline = problemHeadline(advice.problems);
+  const usageText = usageLine(usage);
+
+  return h('section', { class: 'advice' }, [
+    advice.summary ? h('p', { class: 'summary', text: advice.summary }) : null,
+    headline ? renderProblems(headline, advice) : null,
+    renderGroup('startingAbilities', advice.startingAbilities, candidates),
+    renderGroup('abilityCards', advice.abilityCards, candidates),
+    renderGroup('talentCards', advice.talentCards, candidates),
+    advice.caveats
+      ? h('section', { class: 'caveats' }, [
+          h('h3', { text: 'Caveats' }),
+          h('p', { text: advice.caveats }),
+        ])
+      : null,
+    renderShortlist(result),
+    h('p', {
+      class: 'note',
+      text: usageText
+        ? `The level grants between 10 and 60 stay random; these picks are the part you control. ${usageText}.`
+        : 'The level grants between 10 and 60 stay random; these picks are the part you control.',
+    }),
+  ]);
+}
+
+function renderProblems(headline: string, advice: AdviceResult['advice']): HTMLElement {
+  return h('section', { class: 'problems' }, [
+    h('h3', { text: 'What was rejected' }),
+    h('p', { text: headline }),
+    h(
+      'ul',
+      {},
+      advice.problems.map((p) =>
+        h('li', {}, [
+          h('span', { class: 'problem-group', text: GROUP_LABELS[p.group] }),
+          h('span', { text: p.message }),
+        ]),
+      ),
+    ),
+  ]);
+}
+
+function renderGroup(
+  group: AdviceGroup,
+  picks: readonly AdvicePick[],
+  candidates: ReadonlyMap<number, Candidate>,
+): HTMLElement {
+  const slots = SLOTS[group];
+
+  return h('section', { class: 'group' }, [
+    h('h3', {}, [
+      h('span', { text: GROUP_LABELS[group] }),
+      h('span', { class: 'slot-count', text: slotCount(picks.length, slots) }),
+    ]),
+    h('p', { class: 'note', text: GROUP_NOTES[group] }),
+    picks.length === 0
+      ? h('p', { class: 'empty', text: 'Nothing valid came back for this group.' })
+      : h(
+          'ol',
+          { class: 'picks' },
+          picks.map((pick) => renderPick(pick, candidates.get(pick.card.spell))),
+        ),
+  ]);
+}
+
+function renderPick(pick: AdvicePick, candidate: Candidate | undefined): HTMLElement {
+  const origin = originLabel(pick.card);
+  const notes = candidate ? evidenceNotes(candidate) : [];
+
+  return h('li', { class: 'pick', 'data-spell': String(pick.card.spell) }, [
+    h('div', { class: 'pick-head' }, [
+      h('span', { class: 'pick-name', text: cardTitle(pick.card) }),
+      // Origin flavour, never a restriction: any character can slot any card.
+      origin ? h('span', { class: 'pick-origin', text: origin }) : null,
+    ]),
+    pick.why ? h('p', { class: 'pick-why', text: pick.why }) : null,
+    h('p', { class: 'pick-desc', text: describe(pick.card.description) }),
+    notes.length > 0 ? h('p', { class: 'pick-evidence', text: notes.join(' · ') }) : null,
+  ]);
+}
+
+function renderShortlist(result: AdviceResult): HTMLElement {
+  const { retrieval } = result;
+
+  return h('details', { class: 'shortlist' }, [
+    h('summary', { text: 'The shortlist the model chose from' }),
+    h('p', { class: 'note', text: shortlistLine(retrieval) }),
+    h('p', {
+      class: 'note',
+      text:
+        'Only these cards could be recommended. Anything the model named that is not here was ' +
+        'dropped rather than shown.',
+    }),
+    h('div', { class: 'shortlist-columns' }, [
+      renderCandidateList('Abilities', retrieval.abilities),
+      renderCandidateList('Talents', retrieval.talents),
+    ]),
+  ]);
+}
+
+function renderCandidateList(label: string, candidates: readonly Candidate[]): HTMLElement {
+  return h('div', { class: 'shortlist-column' }, [
+    h('h4', { text: `${label} (${String(candidates.length)})` }),
+    h(
+      'ul',
+      {},
+      candidates.map((candidate) => {
+        const notes = evidenceNotes(candidate);
+        return h('li', {}, [
+          h('span', { class: 'cand-name', text: cardTitle(candidate.card) }),
+          notes.length > 0 ? h('span', { class: 'cand-notes', text: notes.join(' · ') }) : null,
+        ]);
+      }),
+    ),
+  ]);
+}
