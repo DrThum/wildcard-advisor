@@ -51,17 +51,63 @@ export interface Talent extends Entry {
   readonly custom: boolean;
 }
 
-export type PlayerClass =
-  | 'warrior'
-  | 'paladin'
-  | 'hunter'
-  | 'rogue'
-  | 'priest'
-  | 'death-knight'
-  | 'shaman'
-  | 'mage'
-  | 'warlock'
-  | 'druid';
+/**
+ * Ascension's classes, taken verbatim from `CharacterAdvancementData.json`.
+ *
+ * This is NOT the vanilla-WoW set of ten. Ascension ships custom classes
+ * (Chronomancer, Necromancer, Tinker, Venomancer...) and a parallel "Reborn"
+ * family alongside the classic names. An earlier version of this file listed
+ * the ten retail classes; that was wrong, and it is the kind of wrong that
+ * silently drops most of the catalog on the floor.
+ */
+export const PLAYER_CLASSES = [
+  'Barbarian',
+  'Chronomancer',
+  'ConquestOfAzeroth',
+  'Cultist',
+  'DeathKnight',
+  'DemonHunter',
+  'Druid',
+  'Guardian',
+  'Hunter',
+  'KnightOfXoroth',
+  'Mage',
+  'Monk',
+  'Necromancer',
+  'None',
+  'Paladin',
+  'Priest',
+  'Primalist',
+  'Pyromancer',
+  'Ranger',
+  'Reaper',
+  'RebornDeathKnight',
+  'RebornDruid',
+  'RebornGeneral',
+  'RebornHunter',
+  'RebornMage',
+  'RebornPaladin',
+  'RebornPriest',
+  'RebornRogue',
+  'RebornShaman',
+  'RebornWarlock',
+  'RebornWarrior',
+  'Rogue',
+  'Runemaster',
+  'Shaman',
+  'SonOfArugal',
+  'Starcaller',
+  'Stormbringer',
+  'SunCleric',
+  'Tinker',
+  'Venomancer',
+  'Warlock',
+  'Warrior',
+  'WitchDoctor',
+  'WitchHunter',
+] as const;
+
+export type PlayerClass = (typeof PLAYER_CLASSES)[number];
 
 export interface ResourceCost {
   readonly kind: 'mana' | 'rage' | 'energy' | 'runic-power' | 'health' | 'focus';

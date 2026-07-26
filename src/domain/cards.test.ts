@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import {
+  slotLimitFor,
+  validateLoadout,
+  type CardFamily,
+  type CardGrade,
+  type SkillCard,
+} from './cards.ts';
+import type { SpellId } from './catalog.ts';
+
+let next = 1;
+function card(family: CardFamily, grade: CardGrade, spell: number): SkillCard {
+  return {
+    id: next++,
+    entry: 100000 + next,
+    spell: spell as SpellId,
+    family,
+    grade,
+    rarity: 'COMMON',
+  };
+}
+
+describe('slotLimitFor', () => {
+  it('gives 3 slots per grade for abilities and talents', () => {
+    expect(slotLimitFor('DEFAULT', 'NORMAL')).toBe(3);
+    expect(slotLimitFor('DEFAULT', 'GOLDEN')).toBe(3);
+    expect(slotLimitFor('TALENT', 'NORMAL')).toBe(3);
+    expect(slotLimitFor('TALENT', 'GOLDEN')).toBe(3);
+  });
+
+  it('reports LUCKY slot rules as unknown rather than guessing', () => {
+    expect(slotLimitFor('LUCKY', 'NORMAL')).toBeNull();
+    expect(slotLimitFor('LUCKY', 'GOLDEN')).toBeNull();
+  });
+});
+
+describe('validateLoadout', () => {
+  it('accepts a full legal loadout', () => {
+    const loadout = {
+      abilities: [
+        card('DEFAULT', 'NORMAL', 1),
+        card('DEFAULT', 'NORMAL', 2),
+        card('DEFAULT', 'NORMAL', 3),
+        card('DEFAULT', 'GOLDEN', 4),
+        card('DEFAULT', 'GOLDEN', 5),
+        card('DEFAULT', 'GOLDEN', 6),
+      ],
+      talents: [card('TALENT', 'NORMAL', 7), card('TALENT', 'GOLDEN', 8)],
+    };
+    expect(validateLoadout(loadout)).toEqual([]);
+  });
+
+  it('flags exceeding a grade limit', () => {
+    const loadout = {
+      abilities: [
+        card('DEFAULT', 'NORMAL', 1),
+        card('DEFAULT', 'NORMAL', 2),
+        card('DEFAULT', 'NORMAL', 3),
+        card('DEFAULT', 'NORMAL', 4),
+      ],
+      talents: [],
+    };
+    const problems = validateLoadout(loadout);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.kind).toBe('over-slot');
+    expect(problems[0]!.message).toContain('limit is 3');
+  });
+
+  it('flags a spell slotted twice as a wasted slot', () => {
+    const loadout = {
+      abilities: [card('DEFAULT', 'NORMAL', 42), card('DEFAULT', 'GOLDEN', 42)],
+      talents: [],
+    };
+    const problems = validateLoadout(loadout);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.kind).toBe('duplicate-spell');
+  });
+
+  it('reports every problem at once rather than stopping at the first', () => {
+    const loadout = {
+      abilities: [
+        card('DEFAULT', 'NORMAL', 1),
+        card('DEFAULT', 'NORMAL', 1),
+        card('DEFAULT', 'NORMAL', 1),
+        card('DEFAULT', 'NORMAL', 1),
+      ],
+      talents: [],
+    };
+    const kinds = validateLoadout(loadout).map((p) => p.kind);
+    expect(kinds).toContain('over-slot');
+    expect(kinds).toContain('duplicate-spell');
+  });
+});
