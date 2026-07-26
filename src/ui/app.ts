@@ -25,6 +25,7 @@ import { LEVEL_CAP, buildTotals } from '../domain/catalog.ts';
 import { renderAdvice } from './advice-view.ts';
 import { createRequiredPicker, type RequiredPicker } from './required-picker.ts';
 import { createSettingsPane } from './settings-pane.ts';
+import { clearAdvice, loadAdvice, saveAdvice } from './saved-advice.ts';
 import { clear, h } from './dom.ts';
 
 export function mountApp(root: HTMLElement): void {
@@ -89,6 +90,15 @@ export function mountApp(root: HTMLElement): void {
     message.className = kind === 'error' ? 'message error' : 'message';
   }
 
+  // Before the catalog, deliberately: the stored result carries its own cards
+  // and shortlist, so the last answer is on screen immediately rather than
+  // waiting on 1.6 MB the restore does not need.
+  const saved = loadAdvice();
+  if (saved) {
+    output.append(renderAdvice(saved));
+    say('Your last loadout, restored from this browser. A new query replaces it.');
+  }
+
   void loadCatalog().then(
     (loaded) => {
       index = buildIndex(loaded);
@@ -147,6 +157,10 @@ export function mountApp(root: HTMLElement): void {
     cancel.hidden = false;
     updateSubmitState();
     clear(output);
+    // Erased at the start of the query, not at the end: once the old loadout
+    // leaves the screen it must not come back on a reload as if it were the
+    // answer to the question just asked.
+    clearAdvice();
     say(
       suggestions
         ? 'Asking the model…'
@@ -164,6 +178,7 @@ export function mountApp(root: HTMLElement): void {
       .then((result) => {
         clear(output);
         output.append(renderAdvice(result));
+        saveAdvice(result);
         say(
           result.advice.problems.length === 0
             ? 'Every pick resolved to a card on the shortlist.'
