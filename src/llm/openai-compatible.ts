@@ -18,10 +18,37 @@ import type {
 } from './provider.ts';
 
 interface CompletionResponse {
-  choices?: { message?: { content?: string } }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  choices?: {
+    message?: { content?: string; reasoning_content?: string };
+    finish_reason?: string;
+  }[];
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    completion_tokens_details?: { reasoning_tokens?: number };
+  };
   error?: { message?: string };
 }
+
+/**
+ * Body fields that ask a provider not to think, keyed by provider.
+ *
+ * There is no OpenAI-compatible standard for this, and the shapes do not
+ * resemble each other: DeepSeek v4 reasons by default at `reasoning_effort:
+ * high` and only `thinking.type: "disabled"` stops it, while OpenRouter takes
+ * `reasoning.effort: "none"`. So this is per-provider translation, which is
+ * exactly what an adapter is for.
+ *
+ * A provider absent from this map sends nothing and keeps reasoning. That is the
+ * safer default: most hosts reject an unrecognised body field with a 400, so
+ * guessing a parameter would turn "thinks when we asked it not to" into "cannot
+ * be used at all". OpenAI is deliberately absent — `reasoning_effort` is
+ * accepted only by some of its models and rejected by the rest.
+ */
+const REASONING_OFF: Record<string, Record<string, unknown>> = {
+  deepseek: { thinking: { type: 'disabled' } },
+  openrouter: { reasoning: { effort: 'none' } },
+};
 
 function makeProvider(
   descriptor: Pick<ProviderDescriptor, 'id' | 'label' | 'defaultBaseUrl'>,
@@ -39,6 +66,7 @@ function makeProvider(
       };
       if (request.maxOutputTokens !== undefined) body['max_tokens'] = request.maxOutputTokens;
       if (request.temperature !== undefined) body['temperature'] = request.temperature;
+      if (request.reasoning === 'off') Object.assign(body, REASONING_OFF[descriptor.id] ?? {});
 
       let response: Response;
       try {
@@ -70,12 +98,30 @@ function makeProvider(
         );
       }
 
-      const text = payload.choices?.[0]?.message?.content;
+      const choice = payload.choices?.[0];
+      const text = choice?.message?.content;
+      const usage = payload.usage;
+      const reasoningTokens = usage?.completion_tokens_details?.reasoning_tokens ?? 0;
+
+      // Truncation is worth its own message. The reply is JSON, so a cut-off one
+      // fails downstream as a parse error that reads like a bad model rather than
+      // an exhausted budget -- and on a reasoning model the budget is usually
+      // spent entirely on thinking, leaving `content` an empty string.
+      if (choice?.finish_reason === 'length' || (typeof text === 'string' && text === '')) {
+        throw new LlmError(
+          `${descriptor.label} ran out of output budget before answering` +
+            (reasoningTokens > 0
+              ? `: it spent ${String(reasoningTokens)} tokens on internal reasoning. ` +
+                `This model may not support turning reasoning off; try a larger output ` +
+                `budget or a different model.`
+              : '. Try a larger output budget.'),
+        );
+      }
+
       if (typeof text !== 'string') {
         throw new LlmError(`${descriptor.label} returned no completion`);
       }
 
-      const usage = payload.usage;
       return {
         text,
         usage:

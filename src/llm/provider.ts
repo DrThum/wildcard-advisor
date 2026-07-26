@@ -15,8 +15,21 @@ export interface ChatMessage {
 
 export interface ChatRequest {
   readonly messages: readonly ChatMessage[];
+  /**
+   * Cap on generated tokens. On reasoning models this budget is shared with the
+   * thinking that never reaches `ChatResponse.text`, so it has to be generous
+   * enough to survive a model that reasons anyway (see `reasoning`).
+   */
   readonly maxOutputTokens?: number;
   readonly temperature?: number;
+  /**
+   * A request, not a guarantee. Several current models think by default and
+   * charge the thinking to `maxOutputTokens`, which can consume the whole budget
+   * before a single character of answer is emitted. 'off' asks the provider to
+   * skip it; providers with no way to express that ignore this and reason
+   * anyway, so callers must still budget for it.
+   */
+  readonly reasoning?: 'off' | 'default';
   readonly signal?: AbortSignal;
 }
 
