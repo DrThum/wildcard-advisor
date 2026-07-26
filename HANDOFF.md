@@ -28,6 +28,8 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 | `tools/build-suggestions.ts`  | Player-pick enrichment. `pnpm suggestions:build`.                 |
 | `data/suggestions.json`       | Co-pick graph + role/stat leans. 594 kB, 183 kB gzipped.          |
 | `src/data/suggestion-data.ts` | Loader + `coPickBoost()` / `roleLean()`.                          |
+| `src/retrieval/text.ts`       | Tokeniser: strips the client's `$`-template syntax, crude stemmer. |
+| `src/retrieval/retrieve.ts`   | **The retrieval step.** `buildIndex()` / `retrieve()`.            |
 | `src/domain/catalog.ts`       | 44 class labels, grant schedule, `buildTotals()`.                 |
 | `src/domain/cards.ts`         | Skill card families/grades/rarities, slot limits, loadout checks. |
 | `src/llm/`                    | Provider-agnostic chat interface + OpenAI-compatible adapter.     |
@@ -133,28 +135,56 @@ _popular_ the source spell is, not how strong the association is.
 unused. Only 288 pool cards sit in a rank chain and 285 of those are rank 1, so
 it is not on the critical path.
 
+## The retrieval step — done
+
+`src/retrieval/` narrows the pool to a shortlist before anything reaches a
+prompt. It is the anti-confabulation mechanism: a card absent from the shortlist
+can never be recommended, and everything in it provably exists on the server.
+
+`buildIndex(catalog)` builds a BM25 index over **name (×4), tags (×3),
+description (×1)** — 54 ms for 3,092 cards, so it is page-load work, not build
+work. `retrieve(index, { idea, held, limit, suggestions })` returns ranked
+`abilities` and `talents` separately (they fill different slots), each candidate
+carrying `score`, `matchedTerms` and `matchedTags` so a recommendation can cite
+its evidence.
+
+Decisions worth not relitigating:
+
+- **BM25, not embeddings.** No backend, so semantic search would mean shipping a
+  model to the browser or burning an API round-trip before the real one. Live
+  option later, once the prompt layer shows what lexical retrieval misses.
+- **Robertson idf, floored at zero** — not Lucene's `log(1 + …)` variant, which
+  never reaches zero. `Instant Cast` is on 76% of the pool; it must contribute
+  *nothing*, not a little to every card that has it.
+- **Letters-only tokenisation.** Descriptions are templates
+  (`${$42208m1*8*$<mult>}`), so numbers are junk here; splitting on letters
+  disintegrates every `$`-variable into fragments too short to survive.
+- **Two query modes.** With an idea, text decides membership and `coPickBoost()`
+  only reorders (weight 0.1) — a card the query never matched cannot ride in on
+  the prior. With held cards and no idea ("I have these, what else?"), the prior
+  *is* the ranking, and says so via `score === 0`. With neither, it returns
+  nothing rather than an arbitrary slice.
+- **Family is the only narrowing.** Never class. A query mentioning "mage" ranks
+  mage-flavoured cards up — that is the player's theme, not a restriction.
+
+Smoke-tested against the real catalog: "a frost mage that freezes everything"
+returns Deep Freeze / Frost Nova / Brain Freeze / Frostbite; "tank build with
+taunts" returns Challenging Roar / Mocking Blow / Vigilance. Queries run in
+1–8 ms. Talent cards mostly lack tags, so they rank on description text alone
+and are visibly noisier than abilities — the first place to look if shortlist
+quality disappoints.
+
 ## The next task
 
-**The retrieval step**, then the prompt. The data gate is passed and the two
-catalog models are reconciled, so this is unblocked.
+**The prompt.** Retrieval is done, so this is unblocked.
 
-Suggested order:
-
-1. **A retrieval step before the prompt.** 3,092 cards with descriptions will not
-   fit a context window, and stuffing them would be the wrong shape anyway.
-   Score by tags and description text against the player's stated idea, then pass
-   a few dozen candidates. Tags are the cheap, high-precision signal — and since
-   the game is classless, the only sound one to _narrow_ on. Never narrow by
-   class. Weight tags by inverse frequency or `Instant Cast` will swamp
-   everything. Then layer `coPickBoost()` on top of anything the player already
-   holds, as a tie-breaker only — see the caveats above.
-2. **A prompt that cannot confabulate.** The model picks from the candidates it
+1. **A prompt that cannot confabulate.** The model picks from the candidates it
    was handed; anything it names that is not in the catalog is rejected before
    display, not shown with a caveat.
-3. **Output the loadout, not the build** — 4 starting abilities plus 12 cards
+2. **Output the loadout, not the build** — 4 starting abilities plus 12 cards
    (3 normal + 3 golden abilities, 3 normal + 3 golden talents). That is the
    actionable advice; the level grants are random.
-4. **Then the UI**, once there is something real to render. A framework is a live
+3. **Then the UI**, once there is something real to render. A framework is a live
    option at that point.
 
 ## Decisions already made — do not relitigate

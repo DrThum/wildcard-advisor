@@ -56,6 +56,7 @@ CORS is a real constraint here, not a footnote: a static site can only use provi
 ## Layout
 
 - `src/domain/` — the model: spells, talents, catalog, and the Wildcard grant schedule. No I/O.
+- `src/retrieval/` — BM25 over name/tags/description; narrows 3,092 cards to a shortlist.
 - `src/llm/` — provider interface, adapters, registry, and localStorage-backed settings.
 - `src/ui/`, `src/main.ts` — the site shell (placeholder).
 - `tools/dbc/` — offline DBC reading. Never imported by the site.
