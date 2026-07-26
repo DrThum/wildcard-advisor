@@ -144,7 +144,7 @@ the join is **unambiguous in every case**:
 | ------------------ | -----------------------: | -----------: | --------- | --------- |
 | `Cryotherapist`    |                        4 |            1 | `TALENT`  | talent ✓  |
 | `Endless Flames`   |                        2 |            1 | `TALENT`  | talent ✓  |
-| `Void Multi-shot`  |                        9 |            1 | `DEFAULT` | ability ✓ |
+| `Void Multi-Shot`  |                        9 |            1 | `DEFAULT` | ability ✓ |
 | `Cloudburst Totem` |                        6 |            1 | `DEFAULT` | ability ✓ |
 
 **Spell names are not unique in `Spell.dbc`** — up to nine ids share one name —
@@ -153,8 +153,11 @@ filter, it is what disambiguates a name to a single spell id. Resolving a card
 name against `Spell.dbc` alone would pick the wrong row most of the time.
 
 This also independently confirms that string offset 0 means `DEFAULT_NORMAL`:
-Void Multi-shot reports grades `NORMAL+GOLDEN`, with NORMAL coming from the
+Void Multi-Shot reports grades `NORMAL+GOLDEN`, with NORMAL coming from the
 empty-string token.
+
+(The exact name is `Void Multi-Shot`, spell 910600 — capital S. The lowercase
+spelling in earlier notes does not match `Spell.dbc` and will not resolve.)
 
 ### Confirmed rules
 
@@ -264,12 +267,18 @@ Routes that were tried and **do not** close the gap, so do not retry them:
   orphans — the only 100% hits are `ItemStat.dbc` and friends, where item ids
   merely span the same numeric range. Coincidence, not a join.
 
-**This is not a blocker.** Class is not what makes a recommendation valid on this
-server — Ascension is classless, and Wildcard grants roll across the whole pool
-regardless of origin class. Validity requires that a spell _exists and is
-slottable_, which `SkillCard.dbc` + `Spell.dbc` establish for 100% of the pool.
-Class is an optional filter, so the catalog carries a `classSource` field
-(`advancement` | `skill-line` | `none`) rather than guessing.
+**This gap does not matter, and that is now confirmed rather than assumed.** The
+player states the game is **truly classless: every spell and every card is
+class-agnostic**, slottable by any character. Class is not a gate on anything.
+
+So `class` / `tab` are **origin flavour** — useful for labelling and grouping,
+never as a filter that excludes a card. What makes a recommendation valid is
+that a spell _exists and is slottable_, which `SkillCard.dbc` + `Spell.dbc`
+establish for 100% of the pool. The catalog still records a `classSource` field
+(`advancement` | `skill-line` | `none`) so the provenance of a label is visible,
+but no logic should branch on class being absent.
+
+Corollary: **do not spend further effort closing the 34% gap.** It buys nothing.
 
 Where both sources exist they **agree in every case checked** — Tranquilizing
 Shot is Hunter in both, Starsurge Druid, Elemental Blast Shaman, and so on.
@@ -343,5 +352,5 @@ sample makes distinct-value counts meaningless on a 40,855-row table.
   Ascension's own synergy data, still unexamined and the obvious next grounding
   signal after tags.
 - Whether Wildcard's random-grant pool is itself a table, or is server-side.
-- Whether the 1,052 unclassified talents are genuinely class-agnostic in game,
-  or are filed somewhere the client does not ship. **Worth asking the player.**
+  Resolved since: the 1,052 unclassified talents needed no further chasing — the
+  game is classless, so a missing class is not a missing fact.

@@ -40,22 +40,37 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 Per card: `spell`, `name`, `rank`, `description`, `families[]`, `grades[]`,
 `rarities[]`, `class`, `tab`, `classSource`, `requiredLevel`, `quality`, `tags[]`.
 
-Joined from six sources — `SkillCard.dbc` (the pool), `Spell.dbc` (text),
-`CharacterAdvancementData.json` (class/tab/level/quality), `SkillLineAbility.dbc`
+Joined from six sources:
 
-- `SkillLine.dbc` (fallback class), `SpellTags.dbc` + `SpellTagTypes.dbc` (tags).
+| Source                                   | Contributes                |
+| ---------------------------------------- | -------------------------- |
+| `SkillCard.dbc`                          | the pool, family, rarity   |
+| `Spell.dbc`                              | name, rank, description    |
+| `CharacterAdvancementData.json`          | class, tab, level, quality |
+| `SkillLineAbility.dbc` + `SkillLine.dbc` | fallback class             |
+| `SpellTags.dbc` + `SpellTagTypes.dbc`    | tags                       |
 
-**Class coverage is deliberately partial: 43% from the advancement data, 23%
-from skill lines, and 34% have no class anywhere in the client.** That last
-third is almost entirely talent cards. This is recorded in `classSource`, not
-guessed. It is not a blocker — Ascension is classless and Wildcard rolls across
-the whole pool, so validity depends on a spell existing and being slottable,
-which is established for 100% of the pool. `docs/dbc-findings.md` lists the four
-routes already tried and ruled out; do not retry them.
+### Class is flavour, not a constraint — confirmed by the player
 
-**82% of cards carry tags** from Ascension's own index (`Role: Healer`,
-`Crowd Control: Silence`, `Ability School: Frost`, ...). This is the strongest
-grounding signal found and it should shape whatever prompt gets written.
+**The game is truly classless. Every spell and every card is class-agnostic.**
+Any card can be slotted by any character regardless of the `class` field.
+
+So the `class` / `tab` / `classSource` fields are **origin metadata** — where a
+card came from thematically — and nothing more. They are fine for grouping or
+labelling in a UI ("the Frost Mage ones"). They must **not** be used as a filter
+that excludes cards from a recommendation, and a recommendation must never say a
+card is unavailable because of the player's class.
+
+This also retires what used to be the milestone's blocking unknown. Class
+coverage is partial (43% from the advancement data, 23% from skill lines, 34%
+with no class at all, almost all talent cards) and **that no longer matters**.
+Do not spend effort closing the gap; `docs/dbc-findings.md` lists the four
+routes already tried and ruled out.
+
+**Tags are the real signal.** 82% of cards carry them from Ascension's own index
+(`Role: Healer`, `Crowd Control: Silence`, `Ability School: Frost`, ...). They
+are class-independent, which is exactly right for a classless game, and they
+should shape whatever prompt gets written.
 
 ## The next task
 
@@ -66,7 +81,8 @@ Suggested order:
 1. **A retrieval step before the prompt.** 3,092 cards with descriptions will not
    fit a context window, and stuffing them would be the wrong shape anyway.
    Filter by tags and text against the player's stated idea, then pass a
-   few dozen candidates. Tags are the cheap, high-precision filter.
+   few dozen candidates. Tags are the cheap, high-precision filter — and since
+   the game is classless, they are the _only_ sound one. Never narrow by class.
 2. **A prompt that cannot confabulate.** The model picks from the candidates it
    was handed; anything it names that is not in the catalog is rejected before
    display, not shown with a caveat.
@@ -108,7 +124,9 @@ synergy claims far better than letting the model invent them.
 - **`SkillCardData.json` is not `SkillCard.dbc`** and is the wrong source for
   slottable cards. Prefer the DBC.
 - **`DEFAULT_NORMAL` is the empty string** (offset 0) in `SkillCard.dbc` field 5.
-- **Ascension has 44 classes**, not the retail ten.
+- **The game is classless — never filter or gate on `class`.** The field is
+  origin flavour. `PLAYER_CLASSES` in `src/domain/catalog.ts` lists Ascension's
+  44 class names (not the retail ten) for labelling, not for restriction.
 - **`pnpm lint` output is mangled** by the user's global RTK hook. Use
   `rtk proxy "npx eslint ."` to see real output.
 - **`client/` is 1.1 GB and gitignored.** Regenerate with `smpq` if missing;
@@ -117,13 +135,16 @@ synergy claims far better than letting the model invent them.
 
 ## Open questions for the player
 
-- **Are the 1,052 unclassified talent cards genuinely class-agnostic in game?**
-  This is the most useful one to answer — it decides whether class is a real
-  filter for recommendations or mostly decorative.
 - Does a season reset invalidate the card pool, or only the roll tables?
-- Are there constraints on which 4 starting abilities can be combined
-  (class restrictions, cost budget)? `AECost`/`AECost_Random` in
-  `CharacterAdvancementData.json` hints at a budget but this is unverified.
+- Is there a **cost budget** on the 4 starting abilities? Class restrictions are
+  ruled out (the game is classless), but `AECost` / `AECost_Random` in
+  `CharacterAdvancementData.json` still hints at a points budget, and if one
+  exists it is a hard constraint the advisor has to respect.
+
+### Answered
+
+- **Are cards class-restricted?** No. The game is truly classless; every spell
+  and card is class-agnostic. Confirmed by the player 2026-07-26.
 
 ## Commands
 

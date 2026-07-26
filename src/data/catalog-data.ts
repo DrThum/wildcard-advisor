@@ -15,11 +15,13 @@ export type CardRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
 /**
  * How firm this card's class attribution is.
  *
- * `none` covers about a third of the pool -- overwhelmingly TALENT-family
- * cards that Ascension's own advancement data never mentions. That is not a
- * gap to paper over: these cards are real and fully described, they simply are
- * not filed under a class, so anything keyed on class must treat them as
- * unclassified rather than assume one.
+ * `none` covers about a third of the pool -- overwhelmingly TALENT-family cards
+ * that Ascension's own advancement data never mentions.
+ *
+ * That is not a gap to close. The game is **classless**: every card is
+ * slottable by any character, confirmed by the player. `class` is origin
+ * flavour, good for labelling and grouping and nothing else. Never filter a
+ * card out because of its class, and never treat a null class as missing data.
  */
 export type ClassSource = 'advancement' | 'skill-line' | 'none';
 

@@ -28,6 +28,7 @@ A build advisor for **Ascension** (https://ascension.gg/), a private World of Wa
 
 Wildcard Mode rules, confirmed with the player:
 
+- **The game is classless.** Every spell and every card is class-agnostic and can be held by any character. The `class` field on a catalog entry is _origin flavour_ — fine for labelling, never a filter, and a null class is not missing data. Ascension's 44 "classes" name thematic origins, not restrictions.
 - Starting at level 10, the character receives **a random ability every even level** and **a random talent every odd level**. Level cap is **60**.
 - On **prestige** (restarting from level 1 to chase a better build) the player **chooses 4 starting abilities outright**, and **slots skill cards** that guarantee specific unlocks during the run: **3 normal + 3 golden abilities, and 3 normal + 3 golden talents** — 12 cards.
 - A finished build therefore holds **30 abilities** (4 chosen + 26 level grants) and **25 talents**. Use `buildTotals()`, not `grantsByLevel()` — the latter counts only level grants and undercounts abilities by 4.
