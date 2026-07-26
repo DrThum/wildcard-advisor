@@ -1,0 +1,81 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+```bash
+pnpm dev                      # Vite dev server
+pnpm build                    # typecheck + production build to dist/
+pnpm test                     # vitest, single run
+pnpm test -- catalog          # single file / name filter
+pnpm test:watch
+pnpm typecheck                # tsc --noEmit
+pnpm lint                     # eslint
+pnpm format                   # prettier --write
+
+pnpm dbc:probe <file.dbc>     # classify every field of an unknown DBC table
+pnpm dbc:dump <file.dbc> [n]  # print the first n records as raw uint32s
+```
+
+`pnpm lint` output is currently mangled by the user's global RTK hook; run `rtk proxy "npx eslint ."` to see real ESLint output.
+
+pnpm 11 reads settings from `pnpm-workspace.yaml`, not `package.json`'s `pnpm` field — esbuild's build script is allowlisted there.
+
+## What this project is
+
+A build advisor for **Ascension** (https://ascension.gg/), a private World of Warcraft server, specifically its seasonal **Wildcard Mode**.
+
+Wildcard Mode rules, as described by the user:
+
+- Starting at level 10, the character receives **a random spell every even level** and **a random talent every odd level**.
+- The player does not choose these directly; a build is therefore assembled out of what the player happens to have or can plausibly acquire.
+
+The product goal: the player supplies an _idea_ (a playstyle, a theme, a goal) and/or a concrete list of spells and talents they already hold, and the app suggests **valid, working builds** that fit. "Valid" is load-bearing — a suggestion that references a spell that does not exist on this server, or that assumes an interaction the server does not implement, is a failure, not a rough edge.
+
+## Architecture decisions
+
+**Fully static site, hosted on GitHub Pages.** There is no backend and no server-side compute. Every constraint below follows from this:
+
+- All game data must be baked into the deployed artifact (or fetched from a static asset the build produces). No runtime database.
+- Data collection (scraping, DBC extraction) is an **offline build-time or dev-time step**, not something the shipped site does. Keep it in a separate entry point from the site itself, and commit its output as versioned data files so the site build never depends on network access to Ascension.
+- The LLM-powered build recommendation calls the model API **directly from the user's browser** using an API key the user supplies and that is stored locally in their browser. The key never transits a server we control, because there is no such server. Do not add telemetry, logging, or any code path that would send the key or the user's prompts anywhere other than the model provider.
+
+**The LLM layer is provider-agnostic.** DeepSeek is the likely default but nothing is committed to it. `src/llm/provider.ts` defines the interface; adapters implement it. `src/llm/openai-compatible.ts` covers every provider speaking OpenAI's `/chat/completions` shape (DeepSeek, OpenAI, OpenRouter, local runtimes) — providers with a genuinely different API shape get their own adapter rather than distorting that one. Keep provider-specific concepts out of `provider.ts`.
+
+CORS is a real constraint here, not a footnote: a static site can only use providers that permit browser-origin requests. A provider that rejects them cannot be supported without a proxy, which would defeat the no-backend design.
+
+**Stack:** TypeScript, Vite, vitest, pnpm. Vanilla TS UI for now — the first milestone is data, and the UI shell is deliberately a placeholder. Introducing a framework is a live option once the UI carries real weight.
+
+## Layout
+
+- `src/domain/` — the model: spells, talents, catalog, and the Wildcard grant schedule. No I/O.
+- `src/llm/` — provider interface, adapters, registry, and localStorage-backed settings.
+- `src/ui/`, `src/main.ts` — the site shell (placeholder).
+- `tools/dbc/` — offline DBC reading. Never imported by the site.
+- `tools/scrape/` — offline scraping of ascension.gg. Never imported by the site.
+- `data/` — committed catalog output; the only data the site reads.
+
+## Data sources
+
+Two, and they are complementary rather than alternatives:
+
+1. **Scraping ascension.gg / its database site.** Authoritative for what this server actually ships, including Ascension's own custom spells and any seasonal changes. Ascension exposes no structured API that we know of, so this is HTML scraping — fragile, and the scraper must fail loudly rather than silently produce a thin catalog.
+2. **In-game client DBC extraction.** The client is **3.3.5a (WotLK)**, so the tables are the old `WDBC` format — not the `WDB2`/`WDB5`/`DB2` formats of later expansions. `tools/dbc/reader.ts` implements `WDBC` only and rejects anything else by magic.
+
+Where the two disagree, the server's own data site is the tiebreaker for _availability_; the client files are the tiebreaker for _mechanics_. Record which source a given field came from — a build recommendation's credibility rests on it.
+
+### Do not hardcode DBC field layouts from public documentation
+
+The `WDBC` container is self-describing (record count, field count, record size, string block size), and that much is safe to rely on. What each field _means_ is not in the file. Published 3.3.5a `Spell.dbc` layouts describe a _stock_ client; Ascension ships custom spells and may have altered the tables, and it is not yet established whether Wildcard's content is in the client at all or is server-side only.
+
+So: derive layouts empirically with `pnpm dbc:probe` against the real client and record what you find, rather than importing a field map from a wiki. `tools/dbc/probe.ts` classifies each field as string/float/int/flags by looking at the actual values — string columns are unmistakable because every record resolves to a valid, printable string-block offset.
+
+## Current milestone
+
+**The data layer.** The scaffold, domain model, DBC reader/probe, and LLM interface exist and are green. Next: establish Ascension's actual `Spell.dbc` / `Talent.dbc` layouts against the client, and produce a queryable catalog of spells and talents carrying the fields a build actually depends on: class/spec applicability, resource cost and type, cooldown, scaling, prerequisites and exclusions, and whether the entry is vanilla-WoW or an Ascension custom. Do not start on recommendation quality before this exists — an LLM asked to suggest builds over an incomplete catalog will confabulate spells, which is precisely the failure mode this project has to avoid.
+
+## Working notes
+
+- Ascension's Wildcard Mode is a _seasonal_ server. Data has a shelf life; design schemas and file layouts so a re-scrape for a new season is a routine operation, not a migration.
+- The user plays on this server and knows the game. Domain claims about WoW or Ascension mechanics should be verified against extracted data or asked about — not asserted from general WoW knowledge, which is frequently wrong for private servers.

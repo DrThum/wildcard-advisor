@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.log
+
+# Extracted game client artifacts. These are large and are not ours to
+# redistribute -- only the derived catalog under data/ is committed.
+client/
+*.dbc
+*.MPQ
+*.mpq
