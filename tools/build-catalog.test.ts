@@ -76,6 +76,40 @@ describe('the committed catalog', () => {
     }
   });
 
+  /**
+   * Rarity has to be unambiguous per card, because it is a ranking signal: a
+   * card with two tiers cannot be ordered against anything.
+   *
+   * It comes out unambiguous only because rarity is read from DEFAULT and
+   * TALENT records and not from LUCKY ones. Aggregating all three gave nine
+   * spells two tiers each -- Cyclone as both EPIC and LEGENDARY, Shadowform as
+   * both RARE and LEGENDARY -- every one a DEFAULT/LUCKY pair whose second tier
+   * described a card the player cannot slot.
+   */
+  it('gives every slottable card exactly one rarity', () => {
+    const slottable = cards.filter(
+      (c) => c.families.includes('DEFAULT') || c.families.includes('TALENT'),
+    );
+    expect(slottable.filter((c) => c.rarities.length !== 1)).toEqual([]);
+  });
+
+  it('leaves LUCKY-only cards without a rarity rather than borrowing one', () => {
+    // Nothing ranks these -- they are not slottable -- and an absent rarity must
+    // not be filled in with a tier the slottable pool never assigned.
+    const unrarited = cards.filter((c) => c.rarities.length === 0);
+    expect(unrarited).toHaveLength(31);
+    expect(unrarited.every((c) => c.families.every((f) => f === 'LUCKY'))).toBe(true);
+  });
+
+  it.each([
+    ['Cyclone', 'EPIC'],
+    ['Shadowform', 'LEGENDARY'],
+    ['Purify', 'EPIC'],
+  ])('takes %s rarity from its slottable copy, not its LUCKY one', (name, rarity) => {
+    const match = cards.find((c) => c.name === name)!;
+    expect(match.rarities).toEqual([rarity]);
+  });
+
   it('records a class source consistent with whether a class is present', () => {
     for (const c of cards) {
       if (c.classSource === 'none') expect(c.class).toBeNull();

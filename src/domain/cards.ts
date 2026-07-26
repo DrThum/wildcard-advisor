@@ -36,6 +36,73 @@ export type CardGrade = 'NORMAL' | 'GOLDEN';
 
 export type CardRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
 
+/**
+ * Rarity from most to least common: how hard the card is to *acquire*.
+ *
+ * This is collection scarcity, not power. Cards are discovered by opening packs,
+ * so a Legendary the player already owns is worth more of a guaranteed slot than
+ * a Common they can get again easily -- the Common is likely to turn up anyway,
+ * and the slot spent on it buys less. Nothing here claims a Legendary is the
+ * stronger spell, and no ranking built on it may say so.
+ */
+export const RARITY_ORDER: readonly CardRarity[] = [
+  'COMMON',
+  'UNCOMMON',
+  'RARE',
+  'EPIC',
+  'LEGENDARY',
+];
+
+/**
+ * Scarcity as 0..1, `COMMON` = 0 and `LEGENDARY` = 1, for use as a ranking prior.
+ *
+ * Only comparable **within one slot group**, confirmed with the player: golden
+ * cards are harder to find than normal ones, so a normal Legendary and a golden
+ * Common are not on one scale and asking which is rarer is not a real question.
+ * Since the normal and golden slots are filled from the same per-spell ranking,
+ * every comparison this feeds is like-for-like; do not reuse it to order picks
+ * across grades.
+ *
+ * An unrecognised or absent rarity scores 0 rather than throwing. Scarcity is a
+ * tie-break, and a card missing one should sit at the bottom of the tie-break
+ * instead of failing a recommendation the player is waiting on.
+ */
+export function rarityScarcity(rarity: string | undefined): number {
+  const index = RARITY_ORDER.indexOf(rarity as CardRarity);
+  return index < 0 ? 0 : index / (RARITY_ORDER.length - 1);
+}
+
+/** The fields the rarity rules read. `CatalogCard` satisfies it. */
+export interface CardRarities {
+  readonly rarities: readonly string[];
+}
+
+/**
+ * The one rarity to show and rank a card by, where it lists more than one.
+ *
+ * The catalog records rarity per spell across its slottable copies, which is
+ * normally a single value. Where copies disagree the **lowest** wins: the prior
+ * is meant to say "this is hard to come by", and a spell obtainable at Common is
+ * not hard to come by just because another copy of it is rarer.
+ *
+ * Null means the card carries no rarity the vocabulary recognises -- worth
+ * saying nothing about rather than guessing a tier.
+ */
+export function cardRarity(card: CardRarities): CardRarity | null {
+  let best: CardRarity | null = null;
+  for (const rarity of card.rarities) {
+    const index = RARITY_ORDER.indexOf(rarity as CardRarity);
+    if (index < 0) continue;
+    if (best === null || index < RARITY_ORDER.indexOf(best)) best = RARITY_ORDER[index]!;
+  }
+  return best;
+}
+
+/** Acquisition scarcity of a card, 0..1. See `rarityScarcity` for the caveats. */
+export function cardScarcity(card: CardRarities): number {
+  return rarityScarcity(cardRarity(card) ?? undefined);
+}
+
 export interface SkillCard {
   readonly id: number;
   /** Item entry the card exists as in the player's collection. */

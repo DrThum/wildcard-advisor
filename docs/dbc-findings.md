@@ -132,8 +132,17 @@ That 3,092 is the number that matters. It is the set of spells a player can
 ever guarantee, against 208,727 rows in `Spell.dbc`. The catalog should be
 built from the card pool outward, not by filtering `Spell.dbc` down.
 
-Rarity (field 8): `COMMON` 1,546 · `UNCOMMON` 666 · `RARE` 2,426 · `EPIC` 1,948
-· `LEGENDARY` 1,024.
+Rarity (field 8), counted per record across all families: `COMMON` 1,546 ·
+`UNCOMMON` 666 · `RARE` 2,426 · `EPIC` 1,948 · `LEGENDARY` 1,024.
+
+Those are record counts, not card counts, and the two do not collapse cleanly.
+A spell's `LUCKY` copy can carry a different tier from its `DEFAULT` one: nine
+spells do, including Cyclone (`EPIC` as an ability card, `LEGENDARY` as a
+LUCKY one) and Shadowform (`LEGENDARY` vs `RARE`). Since `LUCKY` is not
+slottable, the catalog reads rarity from `DEFAULT` and `TALENT` records only.
+That makes every slottable card single-valued — the per-card spread is `COMMON`
+457 · `UNCOMMON` 268 · `RARE` 1,065 · `EPIC` 800 · `LEGENDARY` 471 — and leaves
+the 31 LUCKY-only cards with no rarity, which is correct rather than missing.
 
 ### Verified against real cards
 

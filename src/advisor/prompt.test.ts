@@ -21,7 +21,15 @@ function card(partial: Partial<CatalogCard> & { spell: number; name: string }): 
 }
 
 function candidate(partial: Partial<Candidate> & { card: CatalogCard }): Candidate {
-  return { score: 1, matchedTerms: [], matchedTags: [], coPick: 0, required: false, ...partial };
+  return {
+    score: 1,
+    matchedTerms: [],
+    matchedTags: [],
+    coPick: 0,
+    scarcity: 0,
+    required: false,
+    ...partial,
+  };
 }
 
 const frostNova = card({
@@ -173,6 +181,40 @@ describe('buildPrompt', () => {
     const text = userText(buildPrompt({ retrieval: withRequired }));
     expect(text).toContain('no description');
     expect(text).toMatch(/ranked purely/);
+  });
+
+  it('shows each candidate its rarity, labelled as rarity and not as a score', () => {
+    const withRarity: RetrievalResult = {
+      ...retrieval,
+      abilities: [candidate({ card: card({ spell: 99, name: 'Rare Thing', rarities: ['EPIC'] }) })],
+    };
+    const text = userText(buildPrompt({ idea: 'frost', retrieval: withRarity }));
+    const line = text.split('\n').find((l) => l.startsWith('- [99]')) ?? '';
+    expect(line).toContain('rarity: EPIC');
+  });
+
+  it('omits rarity rather than inventing one when the card carries none', () => {
+    const noRarity: RetrievalResult = {
+      ...retrieval,
+      abilities: [candidate({ card: card({ spell: 98, name: 'No Tier', rarities: [] }) })],
+    };
+    const line =
+      userText(buildPrompt({ idea: 'frost', retrieval: noRarity }))
+        .split('\n')
+        .find((l) => l.startsWith('- [98]')) ?? '';
+    expect(line).not.toContain('rarity');
+  });
+
+  it('frames rarity as acquisition difficulty and a tie-break, never as power', () => {
+    const system = buildPrompt({ idea: 'frost', retrieval })[0]!.content;
+    expect(system).toContain('LEGENDARY');
+    expect(system).toMatch(/how hard the card is to OBTAIN/i);
+    expect(system).toMatch(/not power/i);
+    expect(system).toMatch(/break ties/i);
+    // The line that stops rarity from overriding the player's actual request.
+    expect(system).toMatch(/Never pick a card that fits the request worse because it is rarer/);
+    // Golden and normal are separate collections; comparing across them is void.
+    expect(system).toMatch(/Do not compare rarity across the normal and/);
   });
 
   it('says "(none)" rather than leaving an empty list to be filled from memory', () => {

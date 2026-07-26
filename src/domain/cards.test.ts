@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  RARITY_ORDER,
+  cardRarity,
+  cardScarcity,
   isSlottable,
+  rarityScarcity,
   slotLimitFor,
   validateLoadout,
   type CardFamily,
@@ -107,5 +111,46 @@ describe('validateLoadout', () => {
     const kinds = validateLoadout(loadout).map((p) => p.kind);
     expect(kinds).toContain('over-slot');
     expect(kinds).toContain('duplicate-spell');
+  });
+});
+
+describe('rarityScarcity', () => {
+  it('runs from COMMON at 0 to LEGENDARY at 1', () => {
+    expect(rarityScarcity('COMMON')).toBe(0);
+    expect(rarityScarcity('LEGENDARY')).toBe(1);
+  });
+
+  it('orders the tiers by how hard the card is to obtain', () => {
+    const tiers = RARITY_ORDER.map(rarityScarcity);
+    expect(tiers).toEqual([...tiers].sort((a, b) => a - b));
+    expect(new Set(tiers).size).toBe(RARITY_ORDER.length);
+  });
+
+  it('scores an unknown rarity 0 rather than throwing', () => {
+    // A tie-break must not be able to fail a recommendation the player is
+    // waiting on; the card simply sits at the bottom of the tie-break.
+    expect(rarityScarcity(undefined)).toBe(0);
+    expect(rarityScarcity('MYTHIC')).toBe(0);
+  });
+});
+
+describe('cardRarity', () => {
+  it('reads the single rarity a card normally carries', () => {
+    expect(cardRarity({ rarities: ['EPIC'] })).toBe('EPIC');
+  });
+
+  it('takes the lowest tier when the copies disagree', () => {
+    // A spell obtainable at COMMON is not hard to come by just because some
+    // other copy of it is rarer.
+    expect(cardRarity({ rarities: ['LEGENDARY', 'COMMON'] })).toBe('COMMON');
+    expect(cardScarcity({ rarities: ['LEGENDARY', 'COMMON'] })).toBe(0);
+  });
+
+  it('reports no rarity rather than guessing a tier', () => {
+    // LUCKY-only cards carry none. They are not slottable, so nothing downstream
+    // ranks them, but the absence must not read as COMMON.
+    expect(cardRarity({ rarities: [] })).toBeNull();
+    expect(cardRarity({ rarities: ['MYTHIC'] })).toBeNull();
+    expect(cardScarcity({ rarities: [] })).toBe(0);
   });
 });

@@ -120,6 +120,23 @@ export function parseRarity(token: string): string {
   return token.startsWith('SKILL_CARD_') ? token.slice('SKILL_CARD_'.length) : token;
 }
 
+/**
+ * Families whose rarity counts.
+ *
+ * Mirrors `isSlottable` in `src/domain/cards.ts`, restated rather than imported
+ * because families are plain strings on this side of the extraction -- the tool
+ * reports what the DBC says, and the domain decides what the union may contain.
+ *
+ * Rarity is read only from these records. `LUCKY` copies carry their own rarity
+ * and it is not the same one: aggregating all three families gave nine spells
+ * two tiers each (Cyclone as both EPIC and LEGENDARY, Shadowform as both RARE
+ * and LEGENDARY), every one of them a DEFAULT/LUCKY pair. Since LUCKY is not
+ * slottable, that second tier describes a card the player cannot slot, and
+ * letting it through makes rarity ambiguous for exactly the cards a
+ * rarity-aware ranking would move most.
+ */
+const RARITY_FAMILIES = new Set(['DEFAULT', 'TALENT']);
+
 export function buildCatalog(clientDir: string, contentDir: string): CatalogFile {
   const spellPath = `${clientDir}/patch-T/DBFilesClient/Spell.dbc`;
   const spell = loadDbc(spellPath, SPELL.fieldCount);
@@ -161,7 +178,9 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
       pool.set(id, (entry = { families: new Set(), grades: new Set(), rarities: new Set() }));
     entry.families.add(family);
     entry.grades.add(grade);
-    entry.rarities.add(parseRarity(skillCard.getString(r, SKILL_CARD.rarity) ?? ''));
+    if (RARITY_FAMILIES.has(family)) {
+      entry.rarities.add(parseRarity(skillCard.getString(r, SKILL_CARD.rarity) ?? ''));
+    }
   }
   if (pool.size === 0) throw new Error('SkillCard.dbc yielded no spells; the layout is wrong');
 

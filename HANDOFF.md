@@ -184,6 +184,16 @@ Decisions worth not relitigating:
   nothing rather than an arbitrary slice.
 - **Family is the only narrowing.** Never class. A query mentioning "mage" ranks
   mage-flavoured cards up — that is the player's theme, not a restriction.
+- **Rarity as a tie-break, weight 0.05** (`RARITY_WEIGHT`). Cards come from
+  packs, so a Legendary is harder to *own* and a guaranteed slot is worth more
+  spent on it — it is not a stronger spell, and nothing may say it is. Half the
+  co-pick weight on purpose: every card has a rarity, so this term touches the
+  whole shortlist rather than the fraction the co-pick graph covers. Measured on
+  the real catalog, it reorders the top 12 but almost never changes membership
+  (typically one card). The exception is a query the text cannot separate —
+  "healing support build for dungeons" returns 20 abilities inside a 0.07 score
+  band, and there the tie-break decides 6 of the top 12, which is what a
+  tie-break is supposed to do when everything genuinely ties.
 
 Smoke-tested against the real catalog: "a frost mage that freezes everything"
 returns Deep Freeze / Frost Nova / Brain Freeze / Frostbite; "tank build with
@@ -232,6 +242,14 @@ exists as both a normal and a golden card, so the 3+3 split is about which copy
 the player owns, not which spell deserves the better slot. The prompt asks for
 6 ability and 6 talent picks in priority order and says so, because inventing a
 reason to prefer a golden slot would be inventing a mechanic.
+
+**Card rarity is in the prompt as a tie-break.** Each candidate line carries
+`rarity: EPIC`, and the system prompt defines rarity as how hard the card is to
+*obtain* — packs, not power — and permits it to decide only between candidates
+that fit the request about equally. It explicitly forbids picking a worse fit
+because it is rarer, justifying a pick by rarity alone, and comparing rarity
+across the normal and golden slots (separate collections, so the comparison is
+meaningless). Retrieval applies the same preference structurally at weight 0.05.
 
 ## The UI — done
 
@@ -310,6 +328,12 @@ Pages (`base` is already wired to `/wildcard-advisor/`, overridable with
   large table; scan full columns when identifying a join key.
 - **`SkillCardData.json` is not `SkillCard.dbc`** and is the wrong source for
   slottable cards. Prefer the DBC.
+- **`card.quality` is not `card.rarities`.** `quality` is `Quality_Random` from
+  `CharacterAdvancementData.json` — null for 1,761 of 3,092 cards and often
+  disagreeing with the card's rarity. Rank and display on `rarities`.
+- **A card's `LUCKY` copy can carry a different rarity from its slottable one**
+  (nine spells do). Rarity is read from `DEFAULT`/`TALENT` records only, so the
+  31 LUCKY-only cards have no rarity — an absence, never `COMMON`.
 - **`DEFAULT_NORMAL` is the empty string** (offset 0) in `SkillCard.dbc` field 5.
 - **The game is classless — never filter or gate on `class`.** The field is
   origin flavour. `PLAYER_CLASSES` in `src/domain/catalog.ts` lists Ascension's

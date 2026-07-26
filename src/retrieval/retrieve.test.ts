@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CatalogCard, CatalogFile } from '../data/catalog-data.ts';
+import type { CardRarity, CatalogCard, CatalogFile } from '../data/catalog-data.ts';
 import type { SuggestionFile } from '../data/suggestion-data.ts';
 import { buildIndex, retrieve } from './retrieve.ts';
 
@@ -225,5 +225,71 @@ describe('retrieve and the player-pick prior', () => {
     const result = retrieve(index, { idea: 'I want a build' });
     expect(result.terms).toEqual([]);
     expect(result.abilities).toEqual([]);
+  });
+});
+
+describe('retrieve and card rarity', () => {
+  /**
+   * Two cards the text cannot separate, one the text clearly prefers, and
+   * enough off-theme filler to keep "freeze" informative.
+   *
+   * The filler is load-bearing, not padding: idf floors to zero for a term in
+   * half the corpus, so in a three-card catalog the query term would score
+   * nothing at all and there would be no ranking left to tie-break.
+   *
+   * `Common Nova` and `Legendary Nova` carry identical text, so BM25 scores them
+   * the same and only scarcity can order them. `Freeze Blast` carries the term
+   * in its *name*, weighted four times a description term -- a lead no tie-break
+   * at 0.05 can close.
+   */
+  const tied = (spell: number, name: string, rarities: readonly CardRarity[]) =>
+    card({
+      spell,
+      name,
+      description: 'Freezes enemies near the caster in place.',
+      rarities,
+      tags: ['Crowd Control: Freeze'],
+    });
+
+  const filler = ['Sunder', 'Rend', 'Cleave', 'Bash', 'Charge', 'Slam', 'Whirl'].map((name, i) =>
+    card({ spell: 30 + i, name, description: `${name} strikes the target with a weapon.` }),
+  );
+
+  const rarityCards: CatalogCard[] = [
+    tied(20, 'Common Nova', ['COMMON']),
+    tied(21, 'Legendary Nova', ['LEGENDARY']),
+    tied(22, 'Freeze Blast', ['COMMON']),
+    ...filler,
+  ];
+  const rarityIndex = buildIndex({
+    capturedAt: '2026-07-26T00:00:00.000Z',
+    sourceModifiedAt: '2026-07-25T00:00:00.000Z',
+    counts: { cards: rarityCards.length },
+    cards: rarityCards,
+  });
+
+  it('prefers the rarer card when the text cannot separate two candidates', () => {
+    const { abilities } = retrieve(rarityIndex, { idea: 'freeze' });
+    const novas = abilities.filter((c) => c.card.name.endsWith('Nova'));
+    expect(novas.map((c) => c.card.name)).toEqual(['Legendary Nova', 'Common Nova']);
+  });
+
+  it('will not promote a rarer card over one that fits the idea better', () => {
+    // The whole point of a tie-break: scarcity orders equals, it does not
+    // outrank the player's actual request. Freeze Blast is only COMMON.
+    const { abilities } = retrieve(rarityIndex, { idea: 'freeze' });
+    expect(abilities[0]!.card.name).toBe('Freeze Blast');
+  });
+
+  it('reports scarcity so the reason for the ordering is inspectable', () => {
+    const { abilities } = retrieve(rarityIndex, { idea: 'freeze' });
+    const byName = new Map(abilities.map((c) => [c.card.name, c.scarcity]));
+    expect(byName.get('Legendary Nova')).toBe(1);
+    expect(byName.get('Common Nova')).toBe(0);
+  });
+
+  it('never lets scarcity displace a build-defining card', () => {
+    const { abilities } = retrieve(rarityIndex, { idea: 'freeze', required: [20] });
+    expect(abilities[0]!.card.name).toBe('Common Nova');
   });
 });

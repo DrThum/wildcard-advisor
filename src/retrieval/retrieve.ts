@@ -44,7 +44,7 @@
 
 import type { CatalogCard, CatalogFile } from '../data/catalog-data.ts';
 import { coPickBoost, type SuggestionFile } from '../data/suggestion-data.ts';
-import { isStartingAbility } from '../domain/cards.ts';
+import { cardScarcity, isStartingAbility } from '../domain/cards.ts';
 import { tokenize } from './text.ts';
 
 /**
@@ -70,6 +70,22 @@ const B = 0.75;
  * the text already likes, and not to promote a card the query never matched.
  */
 const CO_PICK_WEIGHT = 0.1;
+
+/**
+ * How much card scarcity may move a card, as a fraction of the top text score.
+ *
+ * Half the co-pick weight, and deliberately the smallest prior here, because it
+ * is the least selective one: the co-pick graph is silent for most cards, but
+ * every card has a rarity, so this term applies to the whole shortlist at once.
+ * A weight that merely *looked* small would still act as a standing thumb on
+ * the scale for the 41% of the pool that is Epic or Legendary.
+ *
+ * At 0.05 it can only reorder cards already within 5% of each other on text --
+ * a tie-break, which is what the player asked for. Rarity says a card is harder
+ * to acquire, so a guaranteed slot spent on it is worth more; it says nothing
+ * about the spell being better, and must never outrank fitting the idea.
+ */
+const RARITY_WEIGHT = 0.05;
 
 interface Doc {
   readonly card: CatalogCard;
@@ -168,6 +184,14 @@ export interface Candidate {
   readonly matchedTags: readonly string[];
   /** The co-pick prior's contribution, 0..1 before weighting. */
   readonly coPick: number;
+  /**
+   * Acquisition scarcity, 0..1 before weighting: `COMMON` 0, `LEGENDARY` 1.
+   *
+   * Reported so the prompt and the UI can say *why* one card outranked another
+   * without re-deriving the rule, and so a caller can show the player which
+   * picks are the hard ones to actually own.
+   */
+  readonly scarcity: number;
   /** The player marked this build-defining. It must survive into the loadout. */
   readonly required: boolean;
 }
@@ -290,10 +314,21 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
  * limit that would drop one is raised instead of honoured: `limit` exists to
  * keep the prompt affordable, and paying for a few more lines is strictly better
  * than shipping a shortlist that cannot express what the player asked for.
+ *
+ * Both priors are added to the normalised text score rather than applied as
+ * separate sort keys, which keeps them tie-breaks by construction: a card has to
+ * be within `CO_PICK_WEIGHT + RARITY_WEIGHT` of another on text before either
+ * can reorder them, and neither can pull a card past one the query clearly
+ * matched better. Comparing scarcity here is like-for-like -- the group is one
+ * slot type, and the normal and golden slots draw from this one ranking rather
+ * than being ordered against each other (see `rarityScarcity`).
  */
 function rank(scored: readonly Scored[], limit: number): Candidate[] {
   const top = scored.reduce((max, s) => Math.max(max, s.text), 0);
   const requiredCount = scored.filter((s) => s.required).length;
+
+  const priors = (c: Candidate) =>
+    c.score + CO_PICK_WEIGHT * c.coPick + RARITY_WEIGHT * c.scarcity;
 
   return scored
     .map((s) => ({
@@ -302,12 +337,9 @@ function rank(scored: readonly Scored[], limit: number): Candidate[] {
       matchedTerms: s.matchedTerms,
       matchedTags: s.matchedTags,
       coPick: s.coPick,
+      scarcity: cardScarcity(s.doc.card),
       required: s.required,
     }))
-    .sort(
-      (a, b) =>
-        Number(b.required) - Number(a.required) ||
-        b.score + CO_PICK_WEIGHT * b.coPick - (a.score + CO_PICK_WEIGHT * a.coPick),
-    )
+    .sort((a, b) => Number(b.required) - Number(a.required) || priors(b) - priors(a))
     .slice(0, Math.max(limit, requiredCount));
 }

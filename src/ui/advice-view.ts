@@ -27,6 +27,7 @@ import {
   evidenceNotes,
   originLabel,
   problemHeadline,
+  rarityLabel,
   shortlistLine,
   slotCount,
   usageLine,
@@ -131,11 +132,22 @@ function renderGroup(
 
 function renderPick(pick: AdvicePick, candidate: Candidate | undefined): HTMLElement {
   const origin = originLabel(pick.card);
+  const rarity = rarityLabel(pick.card);
   const notes = candidate ? evidenceNotes(candidate) : [];
 
   return h('li', { class: 'pick', 'data-spell': String(pick.card.spell) }, [
     h('div', { class: 'pick-head' }, [
       h('span', { class: 'pick-name', text: cardTitle(pick.card) }),
+      // How hard the card is to pull from a pack, not how good it is. Rarer
+      // cards win ties for a slot because the guarantee is worth more on a card
+      // the player cannot easily get again.
+      rarity
+        ? h('span', {
+            class: `pick-rarity rarity-${rarity.toLowerCase()}`,
+            text: rarity,
+            title: 'How hard this card is to obtain, not how strong it is',
+          })
+        : null,
       // Labelled, because a pinned card is the player's decision rather than
       // advice, and it carries no reasoning the model actually wrote.
       pick.pinned ? h('span', { class: 'pick-pinned', text: 'build-defining' }) : null,
@@ -164,7 +176,9 @@ function renderShortlist(result: AdviceResult): HTMLElement {
       class: 'note',
       text:
         'Only these cards could be recommended. Anything the model named that is not here was ' +
-        'dropped rather than shown.',
+        'dropped rather than shown. Where two cards fit your idea about equally well, the rarer ' +
+        'one is ranked first — it is harder to pull from a pack, so a guaranteed slot is worth ' +
+        'more spent on it. Rarity never means the spell is stronger.',
     }),
     h('div', { class: 'shortlist-columns' }, [
       renderCandidateList('Starting abilities', retrieval.startingAbilities),

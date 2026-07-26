@@ -9,6 +9,7 @@ import {
   evidenceNotes,
   originLabel,
   problemHeadline,
+  rarityLabel,
   searchCards,
   shortlistLine,
   slotCount,
@@ -42,6 +43,7 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
     matchedTerms: [],
     matchedTags: [],
     coPick: 0,
+    scarcity: 0,
     required: false,
     ...overrides,
   };
@@ -62,6 +64,21 @@ describe('originLabel', () => {
   it('joins class and tab when both are known', () => {
     expect(originLabel(card({ class: 'Frost Mage', tab: 'Frost' }))).toBe('Frost Mage · Frost');
     expect(originLabel(card({ class: 'Frost Mage' }))).toBe('Frost Mage');
+  });
+});
+
+describe('rarityLabel', () => {
+  it('reads as a word rather than a constant', () => {
+    expect(rarityLabel(card({ rarities: ['LEGENDARY'] }))).toBe('Legendary');
+    expect(rarityLabel(card({ rarities: ['UNCOMMON'] }))).toBe('Uncommon');
+  });
+
+  it('is null when the card carries no rarity, so nothing is shown', () => {
+    expect(rarityLabel(card({ rarities: [] }))).toBeNull();
+  });
+
+  it('shows the lowest tier when copies disagree, matching how it is ranked', () => {
+    expect(rarityLabel(card({ rarities: ['LEGENDARY', 'RARE'] }))).toBe('Rare');
   });
 });
 

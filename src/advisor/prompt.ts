@@ -51,7 +51,7 @@
 
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import type { ChatMessage } from '../llm/provider.ts';
-import { SLOTS, STARTING_ABILITY_LEVEL } from '../domain/cards.ts';
+import { SLOTS, STARTING_ABILITY_LEVEL, cardRarity } from '../domain/cards.ts';
 
 /** Starting abilities chosen outright at prestige, before levelling. */
 export const STARTING_ABILITIES = 4;
@@ -148,6 +148,11 @@ function renderCandidate(candidate: Candidate): string {
 
   const parts = [`[${card.spell}] ${card.name}`];
   if (candidate.required) parts.push('BUILD-DEFINING — must be picked');
+  const rarity = cardRarity(card);
+  // Acquisition scarcity, and labelled as such. Written next to the name because
+  // the model has to weigh it against every other line on the card, but written
+  // as "rarity" rather than as a score so it cannot read as a quality rating.
+  if (rarity) parts.push(`rarity: ${rarity}`);
   if (card.rank) parts.push(card.rank);
   if (tags.length > 0) parts.push(tags.join(', '));
   const description = describeForPrompt(card.description);
@@ -199,6 +204,15 @@ function systemPrompt(): string {
     '- Each of those slot groups is split into normal and golden copies. Golden is a',
     '  scarcity tier only — the same spell, the same guarantee, a rarer card. So',
     '  order your picks by importance and do not claim a golden slot is stronger.',
+    '- Cards are collected by opening packs, so each one carries a rarity: COMMON,',
+    '  UNCOMMON, RARE, EPIC, LEGENDARY. Rarity is how hard the card is to OBTAIN. It',
+    '  is not power, and a LEGENDARY card is not a better spell than a COMMON one.',
+    '  Use it only to break ties: where two candidates fit the request about equally',
+    '  well, prefer the rarer one, because a guaranteed slot is worth more spent on a',
+    '  card that is hard to come by than on one the player will run into anyway.',
+    '  Never pick a card that fits the request worse because it is rarer, and never',
+    '  justify a pick by rarity alone. Do not compare rarity across the normal and',
+    '  golden slots — those are separate collections and the comparison is meaningless.',
     '',
     'How you must answer:',
     '- Pick ONLY from the candidate lists below. Every pick must copy a spell id and',

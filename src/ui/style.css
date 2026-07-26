@@ -302,6 +302,34 @@ button.ghost {
   font-size: 0.8rem;
 }
 
+/*
+ * Rarity chip. The colours are the game's own rarity colours, so a player reads
+ * them without a legend -- they say how hard the card is to obtain, which is the
+ * only thing rarity means here. Deliberately no size, weight, or ordering that
+ * would make a Legendary chip look like a better spell than a Common one.
+ */
+.pick-rarity {
+  font-size: 0.8rem;
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
+}
+
+.rarity-common {
+  color: var(--muted);
+}
+.rarity-uncommon {
+  color: #1eff00;
+}
+.rarity-rare {
+  color: #0070dd;
+}
+.rarity-epic {
+  color: #a335ee;
+}
+.rarity-legendary {
+  color: #ff8000;
+}
+
 .pick-why {
   margin: 0.15rem 0;
 }

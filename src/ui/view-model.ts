@@ -17,7 +17,7 @@
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import type { AdviceGroup, AdviceProblem } from '../advisor/response.ts';
-import { isStartingAbility } from '../domain/cards.ts';
+import { cardRarity, isStartingAbility } from '../domain/cards.ts';
 
 /** Full title of a card: "Frostbolt (Rank 3)". */
 export function cardTitle(card: CatalogCard): string {
@@ -34,6 +34,18 @@ export function cardTitle(card: CatalogCard): string {
 export function originLabel(card: CatalogCard): string | null {
   if (!card.class) return null;
   return card.tab ? `${card.class} · ${card.tab}` : card.class;
+}
+
+/**
+ * How hard the card is to own: "Legendary", "Common", or null if unrecorded.
+ *
+ * Shown because the player is the one who has to actually have the card. It is
+ * acquisition scarcity and nothing else -- a Legendary is not a stronger spell
+ * than a Common, so this must never be styled or worded as a quality rating.
+ */
+export function rarityLabel(card: CatalogCard): string | null {
+  const rarity = cardRarity(card);
+  return rarity ? rarity.charAt(0) + rarity.slice(1).toLowerCase() : null;
 }
 
 export function searchCards(

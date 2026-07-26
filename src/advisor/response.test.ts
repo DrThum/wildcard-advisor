@@ -28,7 +28,15 @@ function card(
 }
 
 function candidate(c: CatalogCard, required = false): Candidate {
-  return { card: c, score: 1, matchedTerms: [], matchedTags: [], coPick: 0, required };
+  return {
+    card: c,
+    score: 1,
+    matchedTerms: [],
+    matchedTags: [],
+    coPick: 0,
+    scarcity: 0,
+    required,
+  };
 }
 
 const STARTING = [
