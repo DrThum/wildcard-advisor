@@ -49,7 +49,7 @@ function looksLikeFloat(bits: number): boolean {
 export function profileField(table: DbcTable, field: number, sampleSize = 512): FieldProfile {
   const step = Math.max(1, Math.floor(table.recordCount / sampleSize));
   const values = new Set<number>();
-  const samples: (string | number)[] = [];
+  const stringSamples: string[] = [];
   let stringHits = 0;
   let checked = 0;
   let floatish = 0;
@@ -67,10 +67,15 @@ export function profileField(table: DbcTable, field: number, sampleSize = 512): 
     if (signed > max) max = signed;
     if (raw !== 0) {
       nonZero++;
-      const s = table.readStringAt(raw);
-      if (s !== null && looksPrintable(s)) {
-        stringHits++;
-        if (samples.length < SAMPLE_LIMIT) samples.push(s);
+      // Requiring a string *boundary* is what makes this discriminating; a
+      // bare "resolves to printable text" test matches almost everything when
+      // the string block is large.
+      if (table.isStringStart(raw)) {
+        const s = table.readStringAt(raw);
+        if (s !== null && looksPrintable(s)) {
+          stringHits++;
+          if (stringSamples.length < SAMPLE_LIMIT) stringSamples.push(s);
+        }
       }
       if (looksLikeFloat(raw)) floatish++;
       // Flag columns tend to have many bits set across a small value set but
@@ -97,7 +102,14 @@ export function profileField(table: DbcTable, field: number, sampleSize = 512): 
     kind = 'int';
   }
 
-  if (samples.length === 0) {
+  // Show samples that match how the field was classified. Showing the text a
+  // non-string field happens to alias to is actively misleading when reading
+  // a 234-column probe by eye.
+  let samples: (string | number)[];
+  if (kind === 'string' || kind === 'mixed') {
+    samples = [...stringSamples];
+  } else {
+    samples = [];
     for (let r = 0; r < table.recordCount && samples.length < SAMPLE_LIMIT; r += step) {
       const v = kind === 'float' ? table.getFloat(r, field) : table.getInt(r, field);
       if (v !== 0) samples.push(v);

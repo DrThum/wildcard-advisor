@@ -88,6 +88,18 @@ describe('DbcTable', () => {
     expect(table.getString(0, 0)).toBeNull();
   });
 
+  it('distinguishes a string start from an offset into the middle of a string', () => {
+    const table = parseDbc(buildDbc({ records: [[0]], strings }));
+    const start = stringOffset(strings, 0);
+    expect(table.isStringStart(start)).toBe(true);
+    // Mid-string offsets still decode to readable text, which is exactly why
+    // the boundary check exists rather than a plain printability test.
+    expect(table.isStringStart(start + 4)).toBe(false);
+    expect(table.readStringAt(start + 4)).toBe('ball');
+    expect(table.isStringStart(stringOffset(strings, 1))).toBe(true);
+    expect(table.isStringStart(999999)).toBe(false);
+  });
+
   it('reads float fields', () => {
     const bits = new Uint32Array(new Float32Array([1.5]).buffer)[0]!;
     const table = parseDbc(buildDbc({ records: [[bits]], strings: [] }));

@@ -120,6 +120,19 @@ export class DbcTable {
     return this.readStringAt(offset);
   }
 
+  /**
+   * True when `offset` points at the beginning of a string rather than into
+   * the middle of one. With a multi-megabyte string block almost any small
+   * integer resolves to *some* readable text, so "does this look like a
+   * string?" is nearly useless on its own; "is this a string boundary?" is
+   * the test that actually discriminates.
+   */
+  isStringStart(offset: number): boolean {
+    if (offset === 0) return true;
+    if (offset >= this.header.stringBlockSize) return false;
+    return this.#bytes[this.#stringsOffset + offset - 1] === 0;
+  }
+
   readStringAt(offset: number): string | null {
     if (offset === 0) return '';
     if (offset >= this.header.stringBlockSize) return null;
