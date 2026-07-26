@@ -133,6 +133,14 @@ export const WILDCARD_FIRST_LEVEL = 10;
  */
 export const LEVEL_CAP = 60;
 
+/**
+ * Abilities the player picks outright when prestiging, before levelling
+ * starts. These are chosen, not rolled and not slotted as cards, so they are
+ * the one part of a build under full player control -- which makes them the
+ * highest-leverage thing the advisor can recommend.
+ */
+export const STARTING_ABILITIES = 4;
+
 export type GrantKind = 'spell' | 'talent';
 
 export function grantAtLevel(level: number): GrantKind | null {
@@ -150,4 +158,17 @@ export function grantsByLevel(level: number): { spells: number; talents: number 
     else if (g === 'talent') talents++;
   }
   return { spells, talents };
+}
+
+/**
+ * Everything a finished build holds, which is what the advisor reasons over.
+ *
+ * Abilities come from two places -- the 4 chosen at prestige plus the
+ * even-level grants -- so this is deliberately separate from `grantsByLevel`,
+ * which counts only what levelling hands out. Conflating the two undercounts
+ * a build's abilities by 4.
+ */
+export function buildTotals(level: number = LEVEL_CAP): { abilities: number; talents: number } {
+  const { spells, talents } = grantsByLevel(level);
+  return { abilities: STARTING_ABILITIES + spells, talents };
 }

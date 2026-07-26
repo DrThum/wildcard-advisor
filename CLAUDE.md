@@ -26,10 +26,13 @@ pnpm 11 reads settings from `pnpm-workspace.yaml`, not `package.json`'s `pnpm` f
 
 A build advisor for **Ascension** (https://ascension.gg/), a private World of Warcraft server, specifically its seasonal **Wildcard Mode**.
 
-Wildcard Mode rules, as described by the user:
+Wildcard Mode rules, confirmed with the player:
 
-- Starting at level 10, the character receives **a random spell every even level** and **a random talent every odd level**.
-- The player does not choose these directly; a build is therefore assembled out of what the player happens to have or can plausibly acquire.
+- Starting at level 10, the character receives **a random ability every even level** and **a random talent every odd level**. Level cap is **60**.
+- On **prestige** (restarting from level 1 to chase a better build) the player **chooses 4 starting abilities outright**, and **slots skill cards** that guarantee specific unlocks during the run: **3 normal + 3 golden abilities, and 3 normal + 3 golden talents** — 12 cards.
+- A finished build therefore holds **30 abilities** (4 chosen + 26 level grants) and **25 talents**. Use `buildTotals()`, not `grantsByLevel()` — the latter counts only level grants and undercounts abilities by 4.
+
+**The advisor's real output is a card loadout**, not a finished build: the level grants are random, so the actionable advice is which 4 abilities to start with and which 12 cards to slot before prestiging.
 
 The product goal: the player supplies an _idea_ (a playstyle, a theme, a goal) and/or a concrete list of spells and talents they already hold, and the app suggests **valid, working builds** that fit. "Valid" is load-bearing — a suggestion that references a spell that does not exist on this server, or that assumes an interaction the server does not implement, is a failure, not a rough edge.
 
@@ -73,7 +76,13 @@ So: derive layouts empirically with `pnpm dbc:probe` against the real client and
 
 ## Current milestone
 
-**The data layer.** The scaffold, domain model, DBC reader/probe, and LLM interface exist and are green. Next: establish Ascension's actual `Spell.dbc` / `Talent.dbc` layouts against the client, and produce a queryable catalog of spells and talents carrying the fields a build actually depends on: class/spec applicability, resource cost and type, cooldown, scaling, prerequisites and exclusions, and whether the entry is vanilla-WoW or an Ascension custom. Do not start on recommendation quality before this exists — an LLM asked to suggest builds over an incomplete catalog will confabulate spells, which is precisely the failure mode this project has to avoid.
+**The data layer.** See `HANDOFF.md` for exact state and next steps, and `docs/dbc-findings.md` for everything derived from the client so far.
+
+The sources are identified and verified; what remains is joining them into a committed catalog. Do not start on recommendation quality before that exists — an LLM asked to suggest builds over an incomplete catalog will confabulate spells, which is precisely the failure mode this project has to avoid.
+
+**Build the catalog from the card pool outward.** `SkillCard.dbc` yields 3,092 slottable spells against `Spell.dbc`'s 208,727 rows. Filtering `Spell.dbc` down is the wrong direction — most of it is internal, NPC, and test entries the player can never hold.
+
+**Spell names are not unique.** Up to nine ids share a name in `Spell.dbc`, but exactly one is ever in the card pool. Resolve a card name _through_ `SkillCard.dbc`; resolving it against `Spell.dbc` directly picks the wrong row most of the time.
 
 ## Working notes
 

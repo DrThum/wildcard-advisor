@@ -161,8 +161,11 @@ empty-string token.
 - Slots are **3 normal + 3 golden abilities, and independently 3 normal + 3
   golden talents** — twelve cards, not six.
 - Level cap is **60**. Not WotLK's 80, and not the 100 that
-  `CharacterAdvancementData.json` `RequiredLevel` values reach. A full Wildcard
-  run therefore grants 26 spells and 25 talents.
+  `CharacterAdvancementData.json` `RequiredLevel` values reach.
+- A build also starts with **4 abilities chosen outright** at prestige, before
+  levelling. So a finished build holds **30 abilities** (4 chosen + 26 even-level
+  grants) and **25 talents**. Counting only the level grants undercounts
+  abilities by 4 — `buildTotals()` is the function to use, not `grantsByLevel()`.
 
 ### Open questions on cards
 

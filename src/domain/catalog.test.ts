@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { LEVEL_CAP, grantAtLevel, grantsByLevel } from './catalog.ts';
+import {
+  LEVEL_CAP,
+  STARTING_ABILITIES,
+  buildTotals,
+  grantAtLevel,
+  grantsByLevel,
+} from './catalog.ts';
 
 describe('wildcard grant schedule', () => {
   it('grants nothing before level 10', () => {
@@ -23,5 +29,21 @@ describe('wildcard grant schedule', () => {
   it('yields 26 spells and 25 talents over a full run to the level 60 cap', () => {
     expect(LEVEL_CAP).toBe(60);
     expect(grantsByLevel(LEVEL_CAP)).toEqual({ spells: 26, talents: 25 });
+  });
+});
+
+describe('buildTotals', () => {
+  it('counts 30 abilities at cap: 4 chosen at prestige plus 26 level grants', () => {
+    expect(STARTING_ABILITIES).toBe(4);
+    expect(buildTotals(LEVEL_CAP)).toEqual({ abilities: 30, talents: 25 });
+  });
+
+  it('defaults to the level cap', () => {
+    expect(buildTotals()).toEqual(buildTotals(LEVEL_CAP));
+  });
+
+  it('counts the starting abilities before any level grant exists', () => {
+    expect(buildTotals(1)).toEqual({ abilities: 4, talents: 0 });
+    expect(buildTotals(10)).toEqual({ abilities: 5, talents: 0 });
   });
 });
