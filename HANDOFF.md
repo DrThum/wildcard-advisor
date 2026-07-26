@@ -12,8 +12,9 @@ the two competing catalog models are reconciled.
 
 **Retrieval, the prompt layer and the UI are done too.** A player can type an
 idea, name cards they hold, configure a provider, and get a rendered loadout with
-its evidence. 139 tests passing, clean `typecheck`, `lint` and `build`. What has
-_not_ happened is a call against a live model.
+its evidence, plus a watchlist of grants worth rolling. 287 tests passing, clean
+`typecheck`, `lint` and `build`. What has _not_ happened is a call against a live
+model.
 
 `data/catalog.json` holds **all 3,092 slottable cards** — every one with a name,
 a full description, family/grade/rarity, and Ascension's own semantic tags. 1.6 MB
@@ -21,31 +22,32 @@ raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS
 
 ### What exists
 
-| Path                          | What it is                                                         |
-| ----------------------------- | ------------------------------------------------------------------ |
-| `tools/dbc/reader.ts`         | WDBC (3.3.5a) reader. Tested, including failure modes.             |
-| `tools/dbc/probe.ts`          | Infers field types from data. `pnpm dbc:probe <file.dbc>`.         |
-| `tools/dbc/layout.ts`         | Verified field offsets for all six tables the catalog joins.       |
-| `tools/build-catalog.ts`      | **The extractor.** `pnpm catalog:build`.                           |
-| `data/catalog.json`           | **The committed catalog. The only data the site reads.**           |
-| `src/data/catalog-data.ts`    | Typed loader + `abilityCards` / `talentCards`.                     |
-| `tools/build-suggestions.ts`  | Player-pick enrichment. `pnpm suggestions:build`.                  |
-| `data/suggestions.json`       | Co-pick graph + role/stat leans. 594 kB, 183 kB gzipped.           |
-| `src/data/suggestion-data.ts` | Loader + `coPickBoost()` / `roleLean()`.                           |
-| `src/retrieval/text.ts`       | Tokeniser: strips the client's `$`-template syntax, crude stemmer. |
-| `src/retrieval/retrieve.ts`   | **The retrieval step.** `buildIndex()` / `retrieve()`.             |
-| `src/advisor/prompt.ts`       | **The prompt.** `buildPrompt()` + description cleaning.            |
-| `src/advisor/response.ts`     | **The validator.** `parseAdvice()`; drops anything off-shortlist.  |
-| `src/advisor/advise.ts`       | `advise()` — retrieve → prompt → provider → validate.              |
-| `src/domain/catalog.ts`       | 44 class labels, grant schedule, `buildTotals()`.                  |
-| `src/domain/cards.ts`         | Skill card families/grades/rarities, slot limits, loadout checks.  |
-| `src/llm/`                    | Provider-agnostic chat interface + OpenAI-compatible adapter.      |
-| `src/ui/app.ts`               | **The page.** Loads data, builds the index, runs a query.          |
-| `src/ui/view-model.ts`        | The UI's pure half: labels, search, evidence phrasing. Tested.     |
-| `src/ui/advice-view.ts`       | Renders the loadout, the rejections and the shortlist.             |
-| `src/ui/settings-pane.ts`     | Provider / model / key, stored in this browser only.               |
-| `src/ui/required-picker.ts`   | "Build-defining cards" — name search over the pool.                |
-| `docs/dbc-findings.md`        | **All derived game-data knowledge. Read this.**                    |
+| Path                          | What it is                                                            |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `tools/dbc/reader.ts`         | WDBC (3.3.5a) reader. Tested, including failure modes.                |
+| `tools/dbc/probe.ts`          | Infers field types from data. `pnpm dbc:probe <file.dbc>`.            |
+| `tools/dbc/layout.ts`         | Verified field offsets for all six tables the catalog joins.          |
+| `tools/build-catalog.ts`      | **The extractor.** `pnpm catalog:build`.                              |
+| `data/catalog.json`           | **The committed catalog. The only data the site reads.**              |
+| `src/data/catalog-data.ts`    | Typed loader + `abilityCards` / `talentCards`.                        |
+| `tools/build-suggestions.ts`  | Player-pick enrichment. `pnpm suggestions:build`.                     |
+| `data/suggestions.json`       | Co-pick graph + role/stat leans. 594 kB, 183 kB gzipped.              |
+| `src/data/suggestion-data.ts` | Loader + `coPickBoost()` / `roleLean()`.                              |
+| `src/retrieval/text.ts`       | Tokeniser: strips the client's `$`-template syntax, crude stemmer.    |
+| `src/retrieval/retrieve.ts`   | **The retrieval step.** `buildIndex()` / `retrieve()`.                |
+| `src/advisor/prompt.ts`       | **The prompt.** `buildPrompt()` + description cleaning.               |
+| `src/advisor/response.ts`     | **The validator.** `parseAdvice()`; drops anything off-shortlist.     |
+| `src/advisor/advise.ts`       | `advise()` — retrieve → prompt → provider → validate.                 |
+| `src/domain/catalog.ts`       | 44 class labels, grant schedule, `buildTotals()`.                     |
+| `src/domain/utility.ts`       | The utility-need vocabulary. `cardUtilities()` / `utilityEvidence()`. |
+| `src/domain/cards.ts`         | Skill card families/grades/rarities, slot limits, loadout checks.     |
+| `src/llm/`                    | Provider-agnostic chat interface + OpenAI-compatible adapter.         |
+| `src/ui/app.ts`               | **The page.** Loads data, builds the index, runs a query.             |
+| `src/ui/view-model.ts`        | The UI's pure half: labels, search, evidence phrasing. Tested.        |
+| `src/ui/advice-view.ts`       | Renders the loadout, the rejections and the shortlist.                |
+| `src/ui/settings-pane.ts`     | Provider / model / key, stored in this browser only.                  |
+| `src/ui/required-picker.ts`   | "Build-defining cards" — name search over the pool.                   |
+| `docs/dbc-findings.md`        | **All derived game-data knowledge. Read this.**                       |
 
 ### What does not exist yet
 
@@ -235,8 +237,13 @@ syntax to a literal `X` rather than deleting it. Deleting leaves "Deals $m1 to
 $M1 damage" reading as the finished sentence "Deals to damage", which a model
 will quote at the player as fact; "Deals X to X damage" is visibly a template.
 
-A prompt runs ~4k tokens at 25 candidates per family — cheap enough that the
-candidate limit is not worth tuning yet.
+A prompt runs 8.6–10.6k tokens at the default 30 candidates per family, and
+11–13k once the utility lists are added (measured on the real catalog, three
+representative ideas). The utility section costs ~2.5k of that; it was ~3.3k
+before its candidate lines dropped their tag lists, which for those cards are
+`Class: Mage, Specialization: Mage, Ability Type: Instant Cast` noise — they were
+selected by `covers:`, so their `matchedTags` are empty by construction.
+The candidate limit is now the obvious thing to tune against real replies.
 
 **Golden is scarcity, not power** (confirmed by the player). Every pool spell
 exists as both a normal and a golden card, so the 3+3 split is about which copy
@@ -321,6 +328,83 @@ in Deep Wounds, Trauma and Rend and Tear.
 at best and a guess at worst. It reorders and it fills; it never filters, and a
 card the shortlist had room for is still there.
 
+## The watchlist — grants worth rolling
+
+Added 2026-07-26 at the player's request: alongside the loadout, list the
+abilities and talents worth having if they come up as random grants — both
+on-theme and general utilities like hit rating or mana regeneration.
+
+**A grant cannot be chosen, rerolled or declined.** Confirmed with the player.
+So the watchlist is explicitly _not_ a plan, and the prompt and the UI both say
+so: it tells the player which rolls are worth building around when they land.
+The UI headings are "Abilities worth rolling" / "Talents worth rolling" and a
+test guards them against the words take/pick/choose, because a heading like
+"Abilities to take" promises a decision the game never offers.
+
+**Utility is a second vocabulary, orthogonal to themes.** `src/domain/utility.ts`
+holds nine needs — `accuracy`, `crit`, `haste`, `resource`, `cooldown`,
+`sustain`, `defensive`, `mobility`, `control` — each with Ascension tags where
+they exist (`Power Type: Mana Regeneration`, `Ability Type: Mobility`, the whole
+`Crowd Control:` index) and prose patterns behind them, exactly as `themes.ts`
+does. 1,170 of 3,092 cards carry at least one. A card may carry themes,
+utilities, both or neither, and the three cases mean different things.
+
+Each need also carries a **`when` sentence** that goes into the prompt verbatim
+("the build runs out of mana, energy or rage before the fight ends"). The label
+alone cannot support the judgement the model has to make — whether _this_
+loadout has the need — and an unconditional "take mana regeneration" is noise
+for a rage build.
+
+**Polarity is worse here than for themes.** Every need has a mirror-image effect
+naming it with the same words from the other side, and each `unless` rule exists
+because it was caught mislabelling a real card:
+
+- "Reducing the target's chance to hit" is an avoidance debuff, not accuracy.
+- "You have a X% chance to hit your target with a Lightning Shield orb charge"
+  (Static Shock) is a proc rate, not hit rating.
+- "Spellcasting will not be interrupted by damage" (Power Word: Shield) matches
+  `interrupt` while being a defence against one.
+- "Lowers the target's movement speed" is a snare — `control`, not `mobility`.
+
+Ascension also writes stats **both ways round**: Precision says "hit chance",
+Accuracy says "chance to hit". One phrasing alone silently loses half the pool
+of a need that only has ~30 cards, and the real generated prompt is where that
+was caught.
+
+**Retrieval gives the utility lists their own pass** (`rankUtility`), and it is
+deliberately _not_ gated on the query — nothing in "a frost mage that freezes
+everything" will ever retrieve a mana talent, and the build still wants one.
+Ranked by the same priors as the shortlist, so a card that is both on-theme and
+a source of mana leads. Then `UTILITY_PER_NEED` (2) caps each need, which is the
+part doing the real work: `cooldown` matches 209 talents and `accuracy` 31, so a
+pure ranking returns a page of cooldown talents and never mentions hit rating.
+Capped at `UTILITY_LIMIT` (18) per family, and cards already on a shortlist are
+excluded — they are in the prompt once already.
+
+Two guards worth not losing: the utility pool never votes on theme inference (it
+is off-axis by construction and a third of the catalog, so it would drown the
+signal), and an empty shortlist yields an empty watchlist — no build, no
+watchlist.
+
+**Utility candidates are watchlist-only**, stated in the prompt. They were
+selected for covering a need rather than for fitting the request, so letting them
+into the twelve slots would spend the loadout's whole coherence budget on
+hedging. A utility card that _is_ on the build's axis was already ranked into the
+shortlist and can be slotted from there.
+
+**Validation mirrors the loadout's, with two differences.** Watch groups draw
+from either ability pool plus the utility lists (a grant is not a prestige pick,
+so the level-1 rule does not apply; family still does), and a short watchlist is
+never reported — the cap is this app's number, not a game rule. They resolve
+_after_ pinning, and `claimed` is rebuilt from the final loadout rather than
+amended, so a pinned build-defining card cannot also appear as a lucky roll while
+a card pinning _displaced_ legitimately can.
+
+**Costs:** index build went 83 ms → ~174 ms (utility detection is regex over
+every tooltip, same as themes). The prompt grew ~2.5k tokens and
+`MAX_OUTPUT_TOKENS` went 4,000 → 8,000, since a truncated reply is unparseable
+JSON — the one failure `parseAdvice` cannot degrade gracefully.
+
 ## The UI — done
 
 `src/ui/` is vanilla TS, one module per concern, mounted by `src/main.ts`. Still
@@ -340,7 +424,10 @@ one.
   guards the co-pick wording against the word "synergise".
 - **`advice-view.ts`** renders three groups with a `4 / 4`-style slot count (shown
   even when full, so a short group reads as short rather than as a bug), every
-  pick with its `why`, its description and its matched tags, then
+  pick with its `why`, its description and its matched tags, then the two
+  watchlist groups — set back, tooltips dropped, and showing a bare count rather
+  than `8 / 12`, because the cap is not a game rule and a shortfall there is not
+  real — then
   `advice.problems` under a "What was rejected" heading, then the whole shortlist
   in a `<details>`. Descriptions go through `describeForPrompt()` — the player
   sees the same collapsed `X` templates the model did, because they are the one
@@ -361,12 +448,14 @@ one.
 ## The next task
 
 **One real call against a live provider.** Everything so far is tested against a
-fake, so the first genuine reply is where prompt adherence (JSON shape, whether
-it fills all 16 slots, whether it stays on the list) gets its first real test —
-and the UI already surfaces every way it can go wrong.
+fake, so the first genuine reply is where prompt adherence gets its first real
+test — the JSON shape, whether it fills all 16 slots, whether it stays on the
+list, and now whether it obeys the watchlist rules that a validator cannot
+enforce: not repeating a loadout pick, and justifying each utility entry by a
+need this build actually has. The UI already surfaces every way it can go wrong.
 
-Then, in rough order: whether the shortlist limit (30 per family, ~4k tokens)
-wants tuning against real replies; talent shortlist quality, which is the known
+Then, in rough order: whether the shortlist limit (30 per family) wants tuning
+against real replies, which matters more now the prompt runs 11–13k tokens; talent shortlist quality, which is the known
 weak spot since talent cards mostly lack tags; and a deploy workflow for GitHub
 Pages (`base` is already wired to `/wildcard-advisor/`, overridable with
 `BASE_PATH`).

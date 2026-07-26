@@ -40,11 +40,31 @@
  * app did not already know. What it costs is the model's lowest-priority pick in
  * that group, which is dropped to make room and reported as such -- so the
  * player sees the trade rather than a loadout that quietly rearranged itself.
+ *
+ * ## The watchlist validates the same way, with two differences
+ *
+ * It draws from a wider pool -- any of the five candidate lists, since a random
+ * grant is not constrained to level 1 the way a prestige pick is -- and a short
+ * watchlist is not a problem. The slot counts are game rules, so a group short
+ * of them is worth saying; the watchlist cap is this module's own number, so
+ * eight entries where twelve were allowed is the model exercising judgement,
+ * not a defect to report.
+ *
+ * It is resolved *after* the loadout, and after pinning, because a card
+ * guaranteed by a slot is not a lucky roll. Anything already in the loadout --
+ * including a build-defining card the validator pinned there -- is dropped from
+ * the watchlist as a duplicate.
  */
 
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
-import { ABILITY_CARD_PICKS, STARTING_ABILITIES, TALENT_CARD_PICKS } from './prompt.ts';
+import {
+  ABILITY_CARD_PICKS,
+  STARTING_ABILITIES,
+  TALENT_CARD_PICKS,
+  WATCH_ABILITIES,
+  WATCH_TALENTS,
+} from './prompt.ts';
 
 export interface AdvicePick {
   readonly card: CatalogCard;
@@ -75,13 +95,21 @@ export interface AdviceProblem {
   readonly message: string;
 }
 
-export type AdviceGroup = 'startingAbilities' | 'abilityCards' | 'talentCards';
+export type AdviceGroup =
+  'startingAbilities' | 'abilityCards' | 'talentCards' | 'watchAbilities' | 'watchTalents';
 
 export interface Advice {
   readonly summary: string;
   readonly startingAbilities: readonly AdvicePick[];
   readonly abilityCards: readonly AdvicePick[];
   readonly talentCards: readonly AdvicePick[];
+  /**
+   * Grants worth having if the dice produce them. Not a plan: the player cannot
+   * choose, reroll or decline a level grant, so this is a reading list and the
+   * UI must not present it as a sequence of decisions.
+   */
+  readonly watchAbilities: readonly AdvicePick[];
+  readonly watchTalents: readonly AdvicePick[];
   readonly caveats: string;
   /** Everything rejected or short. Empty means the reply was clean. */
   readonly problems: readonly AdviceProblem[];
@@ -170,6 +198,21 @@ interface Alternate {
   readonly reason: string;
 }
 
+/**
+ * What a card already claimed by another group *is*, for the rejection notice.
+ *
+ * A watchlist entry that duplicates a slotted card is the interesting case: the
+ * slot already guarantees it, so calling it a lucky roll is wrong rather than
+ * merely redundant, and the message has to say which side won.
+ */
+const CLAIM_NOUN: Readonly<Record<AdviceGroup, string>> = {
+  startingAbilities: 'starting ability',
+  abilityCards: 'slotted card',
+  talentCards: 'slotted card',
+  watchAbilities: 'watchlist entry',
+  watchTalents: 'watchlist entry',
+};
+
 interface ResolveContext {
   readonly allowed: ReadonlyMap<number, CatalogCard>;
   /** Cards allowed elsewhere, so a wrong-slot pick is named as such. */
@@ -247,7 +290,7 @@ function resolveGroup(
         message:
           claimedBy === group
             ? `${card.name} was picked twice in the same group`
-            : `${card.name} is already a ${claimedBy === 'startingAbilities' ? 'starting ability' : 'slotted card'}; the second pick was dropped`,
+            : `${card.name} is already a ${CLAIM_NOUN[claimedBy]}; the later pick was dropped`,
       });
       continue;
     }
@@ -453,11 +496,69 @@ export function parseAdvice(text: string, retrieval: RetrievalResult): Advice {
     return pinned;
   });
 
+  // Pinning can add a card the model never picked, so the watchlist has to be
+  // resolved against the loadout as it finally stands. Otherwise a pinned
+  // build-defining card could also be presented as a lucky roll -- while being
+  // the one card in the run that is guaranteed.
+  // Rebuilt from the final loadout rather than amended, so that a card pinning
+  // *displaced* stops counting as taken: it is no longer guaranteed by a slot,
+  // so it is a legitimate thing to hope the dice hand over.
+  claimed.clear();
+  final.forEach((picks, i) => {
+    for (const pick of picks) claimed.set(pick.card.spell, groups[i]!.group);
+  });
+
+  const utilityAbilities = byId(retrieval.utilityAbilities);
+  const utilityTalents = byId(retrieval.utilityTalents);
+
+  // A level grant is not a prestige pick, so the level-1 rule does not apply and
+  // both ability pools are legal here. Family still is: a talent can never
+  // arrive as an ability grant.
+  const watchAbilities = resolveGroup(
+    rawPicks(body['watchAbilities']),
+    {
+      allowed: new Map([...starting, ...abilities, ...utilityAbilities]),
+      alternates: [
+        {
+          cards: new Map([...talents, ...utilityTalents]),
+          kind: 'wrong-family',
+          reason: 'is a talent and cannot be granted as an ability',
+        },
+      ],
+      group: 'watchAbilities',
+      limit: WATCH_ABILITIES,
+    },
+    claimed,
+    problems,
+  );
+
+  const watchTalents = resolveGroup(
+    rawPicks(body['watchTalents']),
+    {
+      allowed: new Map([...talents, ...utilityTalents]),
+      alternates: [
+        {
+          cards: new Map([...starting, ...abilities, ...utilityAbilities]),
+          kind: 'wrong-family',
+          reason: 'is an ability and cannot be granted as a talent',
+        },
+      ],
+      group: 'watchTalents',
+      limit: WATCH_TALENTS,
+    },
+    claimed,
+    problems,
+  );
+
   return {
     summary: asString(body['summary']),
     startingAbilities: final[0]!,
     abilityCards: final[1]!,
     talentCards: final[2]!,
+    // No short-count check: the watchlist cap is this module's number, not a
+    // game rule, so a shorter list is judgement rather than a failure.
+    watchAbilities,
+    watchTalents,
     caveats: asString(body['caveats']),
     problems,
   };

@@ -274,6 +274,30 @@ button.ghost {
   font-weight: 400;
 }
 
+/*
+ * The watchlist is set back from the loadout on purpose. The loadout is what
+ * the player acts on; these are rolls they cannot choose, so the page should
+ * not give the two equal weight.
+ */
+.watchlist {
+  border-top: 1px dashed var(--line);
+  padding-top: 0.75rem;
+}
+
+.watchlist .picks {
+  gap: 0.4rem;
+}
+
+/*
+ * Tooltips are dropped here, not in the loadout. Up to 24 entries with full
+ * descriptions buries the loadout above it, and this list is read while
+ * levelling to recognise a card that just appeared on screen -- the name and
+ * one sentence on why it matters is the whole job. The reasoning line stays.
+ */
+.watchlist .pick-desc {
+  display: none;
+}
+
 .picks {
   display: flex;
   flex-direction: column;

@@ -8,11 +8,28 @@
  *
  * ## What the model is asked to produce
  *
- * The loadout, never a finished build. Levelling grants are random -- 26 of a
- * build's 30 abilities and all 25 talents arrive by dice -- so advice about
- * them would be advice about something the player cannot act on. What the
- * player controls at prestige is 4 abilities chosen outright and 12 slotted
- * cards, and that is the whole deliverable.
+ * The loadout first: 4 abilities chosen outright and 12 slotted cards, which is
+ * the entire part of a build the player decides. That is the deliverable, and
+ * nothing about the random grants may be dressed up as a second one.
+ *
+ * ## ...and a watchlist, which is a different kind of claim
+ *
+ * 26 of a build's 30 abilities and all 25 talents arrive by dice the player
+ * cannot choose, reroll or decline (confirmed with the player). So a watchlist
+ * is explicitly *not* a plan: it is a reading list, telling the player which
+ * rolls are worth building around when they land and which are filler. The
+ * prompt has to say that plainly, because a model given a list of cards will
+ * otherwise write "pick this at level 24" -- advice about something the player
+ * cannot act on, which is the same failure as naming a spell that does not
+ * exist, only harder to spot.
+ *
+ * The watchlist is also the one place a card gets recommended for a reason
+ * other than the build's theme. A frost build wants frost cards, and it wants
+ * mana back and enough hit to land its spells, and none of that is frost. The
+ * utility candidate list carries those (see `domain/utility.ts`); the model is
+ * told to include a utility card only when the build has that need, and to say
+ * which need it is -- an unconditional "take mana regeneration" is noise for a
+ * rage build.
  *
  * ## Grades are not a mechanical axis
  *
@@ -53,6 +70,7 @@ import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import type { ChatMessage } from '../llm/provider.ts';
 import { SLOTS, STARTING_ABILITY_LEVEL, cardRarity } from '../domain/cards.ts';
 import { themeLabel } from '../domain/themes.ts';
+import { ALL_UTILITIES, utilityLabel } from '../domain/utility.ts';
 import type { BuildTheme } from '../retrieval/theme.ts';
 
 /** Starting abilities chosen outright at prestige, before levelling. */
@@ -63,6 +81,18 @@ export const ABILITY_CARD_PICKS = SLOTS.abilityNormal + SLOTS.abilityGolden;
 
 /** Talent cards to slot, likewise. */
 export const TALENT_CARD_PICKS = SLOTS.talentNormal + SLOTS.talentGolden;
+
+/**
+ * Watchlist entries per family: grants worth having if the dice produce them.
+ *
+ * A cap rather than a target, and the only count in this module that is not a
+ * game rule. Twelve is roughly a quarter of the 51 grants a run hands out —
+ * enough to be worth scanning before a run and short enough that the player can
+ * actually hold it in their head while levelling. A short watchlist is fine and
+ * is never padded, exactly as with the slot groups.
+ */
+export const WATCH_ABILITIES = 12;
+export const WATCH_TALENTS = 12;
 
 /**
  * Description budget per candidate, in characters.
@@ -141,12 +171,14 @@ export function describeForPrompt(description: string): string {
  * all, and a model that cites them is citing Ascension's own classification
  * rather than its impression of the spell.
  */
-function renderCandidate(candidate: Candidate): string {
+function renderCandidate(candidate: Candidate, showTags = true): string {
   const { card } = candidate;
-  const tags = [
-    ...candidate.matchedTags,
-    ...card.tags.filter((t) => !candidate.matchedTags.includes(t)),
-  ].slice(0, TAG_LIMIT);
+  const tags = showTags
+    ? [
+        ...candidate.matchedTags,
+        ...card.tags.filter((t) => !candidate.matchedTags.includes(t)),
+      ].slice(0, TAG_LIMIT)
+    : [];
 
   const parts = [`[${card.spell}] ${card.name}`];
   if (candidate.required) parts.push('BUILD-DEFINING — must be picked');
@@ -163,6 +195,13 @@ function renderCandidate(candidate: Candidate): string {
   if (candidate.themes.length > 0) {
     parts.push(`theme: ${candidate.themes.map(themeLabel).join(' + ')}`);
   }
+  // The general needs the card serves, orthogonal to its theme. On every line
+  // rather than only the utility list, because a shortlisted card that is both
+  // on-theme and a source of mana is the pick that costs nothing, and the model
+  // cannot see that from a description it is skimming.
+  if (candidate.utilities.length > 0) {
+    parts.push(`covers: ${candidate.utilities.map(utilityLabel).join(', ')}`);
+  }
   if (tags.length > 0) parts.push(tags.join(', '));
   const description = describeForPrompt(card.description);
   if (description) parts.push(description);
@@ -174,8 +213,18 @@ function renderCandidate(candidate: Candidate): string {
   return `- ${parts.join(' | ')}`;
 }
 
-function renderCandidates(candidates: readonly Candidate[]): string {
-  return candidates.length > 0 ? candidates.map(renderCandidate).join('\n') : '(none)';
+/**
+ * `showTags` is off for the utility lists, and it is a real saving rather than
+ * a cosmetic one: those candidates were selected by `covers:`, so their
+ * `matchedTags` are empty and the fallback is whatever tags the card happens to
+ * carry -- `Class: Mage, Specialization: Mage, Ability Type: Instant Cast` and
+ * so on. That is a third of the section's length telling the model nothing it
+ * can act on, on lists that already exist to be skimmed.
+ */
+function renderCandidates(candidates: readonly Candidate[], showTags = true): string {
+  return candidates.length > 0
+    ? candidates.map((c) => renderCandidate(c, showTags)).join('\n')
+    : '(none)';
 }
 
 /**
@@ -263,17 +312,41 @@ function systemPrompt(): string {
     '  and not evidence that one buffs the other. Only claim an interaction when',
     '  both descriptions state it, exactly as with the co-pick note above.',
     '',
+    'Also produce a WATCHLIST: which random grants are worth having.',
+    '- The player cannot choose, reroll or decline a level grant. Every one is a',
+    '  die roll. So the watchlist is NOT a plan and must never be written as one:',
+    '  no "take this at level 24", no "pick this over that". It tells the player',
+    '  which rolls are worth building around when they land, and which are filler.',
+    '- Draw watchlist entries from ANY of the candidate lists below, including the',
+    '  UTILITY list. Never from memory — the same rule as the loadout: an unlisted',
+    '  spell will be rejected.',
+    '- Do NOT repeat anything you put in the loadout. Those cards are already',
+    '  guaranteed by a slot, so listing them as a lucky roll is wrong.',
+    '- Most of the watchlist should be cards on the same axis as the loadout: they',
+    '  are the rolls that make the build stronger at what it already does.',
+    '- The rest is general utility, and this is the one place a card is worth',
+    '  naming for a reason other than the axis. A build needs things that are not',
+    '  its theme — mana or energy back, enough hit that its attacks land, a way to',
+    '  close distance, an interrupt. Include a utility card ONLY if this loadout',
+    '  actually has that need, and say which need it fills and why this build has',
+    '  it. Do not recommend mana regeneration to a build that spends rage.',
+    '- Order both lists most valuable first, and keep to one sentence each.',
+    '',
     'Reply with a single JSON object in a ```json fenced block and nothing else:',
     '{',
     '  "summary": "2-3 sentences on what this loadout does and how it plays",',
     '  "startingAbilities": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "abilityCards": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "talentCards": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
+    '  "watchAbilities": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
+    '  "watchTalents": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "caveats": "anything the player should know, or an empty string"',
     '}',
     `startingAbilities holds ${String(STARTING_ABILITIES)} picks, abilityCards ${String(ABILITY_CARD_PICKS)},`,
     `talentCards ${String(TALENT_CARD_PICKS)}. The three lists are drawn from three separate`,
     'candidate lists and share no spell, so never repeat a pick across groups.',
+    `watchAbilities holds up to ${String(WATCH_ABILITIES)} and watchTalents up to`,
+    `${String(WATCH_TALENTS)} — a cap, not a target. Fewer is fine; do not pad either list.`,
   ].join('\n');
 }
 
@@ -317,6 +390,40 @@ function themeSection(theme: BuildTheme): string {
         ' it, and say in your summary which you chose and why.'
       );
   }
+}
+
+/**
+ * The utility candidates, plus what each need actually means.
+ *
+ * The needs are spelled out rather than left implicit because the model has to
+ * make a judgement the label alone cannot support: whether *this* loadout has
+ * the need. "Resource sustain" says nothing about when to recommend it;
+ * "the build runs out of mana, energy or rage before the fight ends" is
+ * checkable against the cards it just picked. The sentences come from the
+ * vocabulary itself (`domain/utility.ts`), so there is one place to change them.
+ *
+ * Marked watchlist-only, deliberately. These cards were selected for covering a
+ * need rather than for fitting the request, so letting them into the twelve
+ * slots would spend the loadout's whole coherence budget on hedging — the exact
+ * failure the theme axis exists to prevent. A utility card that *is* on the
+ * build's axis was already ranked into the shortlist above and can be slotted
+ * from there.
+ */
+function utilitySection(retrieval: RetrievalResult): string {
+  const shown = new Set(
+    [...retrieval.utilityAbilities, ...retrieval.utilityTalents].flatMap((c) => c.utilities),
+  );
+
+  return [
+    `Candidate UTILITY cards (${String(retrieval.utilityAbilities.length)} abilities,` +
+      ` ${String(retrieval.utilityTalents.length)} talents). These cover general needs rather than` +
+      ' the build’s axis, and they did not have to match the request to be here. They are for the' +
+      ' WATCHLIST only — do not slot them or choose them as starting abilities.',
+    'What each need means, so you can tell whether this loadout has it:',
+    ...ALL_UTILITIES.filter((u) => shown.has(u.id)).map((u) => `- ${u.label}: ${u.when}`),
+    `UTILITY abilities:\n${renderCandidates(retrieval.utilityAbilities, false)}`,
+    `UTILITY talents:\n${renderCandidates(retrieval.utilityTalents, false)}`,
+  ].join('\n\n');
 }
 
 /**
@@ -376,6 +483,10 @@ export function buildPrompt(request: AdviceRequest): ChatMessage[] {
     `Candidate TALENT cards (${String(retrieval.talents.length)}), best match first:\n` +
       renderCandidates(retrieval.talents),
   );
+
+  if (retrieval.utilityAbilities.length > 0 || retrieval.utilityTalents.length > 0) {
+    sections.push(utilitySection(retrieval));
+  }
 
   return [
     { role: 'system', content: systemPrompt() },

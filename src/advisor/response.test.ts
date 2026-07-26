@@ -37,6 +37,7 @@ function candidate(c: CatalogCard, required = false): Candidate {
     coPick: 0,
     scarcity: 0,
     themes: [],
+    utilities: [],
     onTheme: 0,
     required,
   };
@@ -75,6 +76,8 @@ const RETRIEVAL: RetrievalResult = {
   startingAbilities: STARTING.map((c) => candidate(c)),
   abilities: ABILITIES.map((c) => candidate(c)),
   talents: TALENTS.map((c) => candidate(c)),
+  utilityAbilities: [],
+  utilityTalents: [],
 };
 
 /** The same shortlist, with `spell` marked build-defining in its own group. */
@@ -339,5 +342,115 @@ describe('parseAdvice and build-defining cards', () => {
     // Still short at 2 of 6, so wrong-count stands -- but it counts the pin.
     const problem = advice.problems.find((p) => p.kind === 'wrong-count');
     expect(problem?.message).toContain('2 valid pick');
+  });
+});
+
+/**
+ * The watchlist: which random grants are worth having. Validated against a
+ * wider pool than the loadout -- a level grant is not a prestige pick, so the
+ * level-1 rule does not apply -- and a short list is never a problem.
+ */
+const WITH_UTILITY: RetrievalResult = {
+  ...RETRIEVAL,
+  utilityAbilities: [candidate(card(201, 'Evocation'))],
+  utilityTalents: [candidate(card(202, 'Precision', 'talent'))],
+};
+
+describe('parseAdvice and the watchlist', () => {
+  it('accepts entries from any candidate list, including the utility one', () => {
+    const advice = parseAdvice(
+      reply({
+        watchAbilities: [pick(201, 'Evocation'), pick(5, 'Fire Blast')],
+        watchTalents: [pick(202, 'Precision'), pick(107, 'Improved Blizzard')],
+      }),
+      WITH_UTILITY,
+    );
+    expect(advice.watchAbilities.map((p) => p.card.name)).toEqual(['Evocation', 'Fire Blast']);
+    expect(advice.watchTalents.map((p) => p.card.name)).toEqual(['Precision', 'Improved Blizzard']);
+    expect(advice.problems).toEqual([]);
+  });
+
+  it('mixes both ability pools, because a grant is not a prestige pick', () => {
+    // Fire Blast is level-1 available and Cold Snap is not. Both can be rolled.
+    const advice = parseAdvice(
+      reply({ watchAbilities: [pick(5, 'Fire Blast'), pick(16, 'Cold Snap')] }),
+      WITH_UTILITY,
+    );
+    // Cold Snap is in the loadout, so only Fire Blast survives -- but it is
+    // rejected as a duplicate, not as a wrong-availability error.
+    expect(advice.problems.some((p) => p.kind === 'wrong-availability')).toBe(false);
+  });
+
+  it('drops a watchlist entry that is already guaranteed by a slot', () => {
+    // A card the loadout guarantees is not a lucky roll.
+    const advice = parseAdvice(reply({ watchAbilities: [pick(11, 'Cone of Cold')] }), WITH_UTILITY);
+    expect(advice.watchAbilities).toEqual([]);
+    expect(advice.problems).toContainEqual({
+      kind: 'duplicate',
+      group: 'watchAbilities',
+      message: 'Cone of Cold is already a slotted card; the later pick was dropped',
+    });
+  });
+
+  it('drops a watchlist entry that duplicates a *pinned* build-defining card', () => {
+    // Pinning can add a card the model never picked, so the watchlist has to
+    // be resolved against the loadout as it finally stands.
+    const advice = parseAdvice(
+      reply({
+        talentCards: [
+          pick(101, 'Piercing Ice'),
+          pick(102, 'Shatter'),
+          pick(103, 'Frostbite'),
+          pick(104, 'Ice Shards'),
+          pick(105, 'Winters Chill'),
+          pick(106, 'Arctic Reach'),
+        ],
+        watchTalents: [pick(107, 'Improved Blizzard')],
+      }),
+      { ...requiring(107), utilityTalents: WITH_UTILITY.utilityTalents },
+    );
+    expect(advice.talentCards.map((p) => p.card.name)).toContain('Improved Blizzard');
+    expect(advice.watchTalents).toEqual([]);
+  });
+
+  it('lets a card displaced by pinning be a watchlist entry', () => {
+    // It is no longer guaranteed by a slot, so hoping to roll it is legitimate.
+    const advice = parseAdvice(reply({ watchTalents: [pick(106, 'Arctic Reach')] }), {
+      ...requiring(107),
+      utilityTalents: WITH_UTILITY.utilityTalents,
+    });
+    expect(advice.talentCards.map((p) => p.card.name)).not.toContain('Arctic Reach');
+    expect(advice.watchTalents.map((p) => p.card.name)).toEqual(['Arctic Reach']);
+  });
+
+  it('rejects a talent offered as an ability grant', () => {
+    const advice = parseAdvice(reply({ watchAbilities: [pick(202, 'Precision')] }), WITH_UTILITY);
+    expect(advice.watchAbilities).toEqual([]);
+    expect(advice.problems).toContainEqual({
+      kind: 'wrong-family',
+      group: 'watchAbilities',
+      message: 'Precision (202) is a talent and cannot be granted as an ability',
+    });
+  });
+
+  it('still drops a spell that was never a candidate', () => {
+    // The anti-confabulation contract is the same here as for the loadout.
+    const advice = parseAdvice(reply({ watchAbilities: [pick(9999, 'Pyroblast')] }), WITH_UTILITY);
+    expect(advice.watchAbilities).toEqual([]);
+    expect(advice.problems.some((p) => p.kind === 'unknown-spell')).toBe(true);
+  });
+
+  it('does not report a short watchlist', () => {
+    // The cap is this module's number, not a game rule. Eight entries where
+    // twelve were allowed is judgement, not a defect.
+    const advice = parseAdvice(reply({ watchAbilities: [pick(201, 'Evocation')] }), WITH_UTILITY);
+    expect(advice.problems.filter((p) => p.group === 'watchAbilities')).toEqual([]);
+  });
+
+  it('is empty when the reply omits the lists entirely', () => {
+    const advice = parseAdvice(reply(), WITH_UTILITY);
+    expect(advice.watchAbilities).toEqual([]);
+    expect(advice.watchTalents).toEqual([]);
+    expect(advice.problems).toEqual([]);
   });
 });

@@ -147,3 +147,33 @@ describe('advise', () => {
     expect(provider.requests[0]!.signal).toBe(controller.signal);
   });
 });
+
+describe('advise and the watchlist', () => {
+  it('offers the model utility candidates the idea never matched', async () => {
+    // "frost" retrieves nothing about health regeneration, and a build still
+    // wants it. Blood Craze is off-theme and reaches the prompt only here.
+    const provider = fakeProvider(REPLY);
+    await advise(provider, INDEX, { idea: 'frost' });
+
+    const user = provider.requests[0]!.messages.find((m) => m.role === 'user')?.content ?? '';
+    expect(user).toContain('Candidate UTILITY cards');
+    expect(user).toContain('Blood Craze');
+  });
+
+  it('resolves watchlist entries drawn from the utility list', async () => {
+    const provider = fakeProvider(
+      JSON.stringify({
+        summary: 'Frost.',
+        startingAbilities: [{ spell: 1, name: 'Frost Nova', why: 'control' }],
+        abilityCards: [{ spell: 2, name: 'Frostbolt', why: 'filler damage' }],
+        talentCards: [{ spell: 4, name: 'Piercing Ice', why: 'scales the school' }],
+        watchTalents: [{ spell: 11, name: 'Blood Craze', why: 'the build has no healer' }],
+        caveats: '',
+      }),
+    );
+    const result = await advise(provider, INDEX, { idea: 'frost' });
+
+    expect(result.advice.watchTalents.map((p) => p.card.name)).toEqual(['Blood Craze']);
+    expect(result.advice.problems.filter((p) => p.group === 'watchTalents')).toEqual([]);
+  });
+});

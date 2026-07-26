@@ -29,6 +29,7 @@ function candidate(partial: Partial<Candidate> & { card: CatalogCard }): Candida
     coPick: 0,
     scarcity: 0,
     themes: [],
+    utilities: [],
     onTheme: 0,
     required: false,
     ...partial,
@@ -62,12 +63,16 @@ const retrieval: RetrievalResult = {
   startingAbilities: [candidate({ card: fireBlast })],
   abilities: [candidate({ card: frostNova, matchedTags: ['Ability School: Frost'] })],
   talents: [candidate({ card: piercingIce })],
+  utilityAbilities: [],
+  utilityTalents: [],
 };
 
 /** The same shortlist with Piercing Ice marked build-defining. */
 const withRequired: RetrievalResult = {
   ...retrieval,
   talents: [candidate({ card: piercingIce, required: true })],
+  utilityAbilities: [],
+  utilityTalents: [],
 };
 
 function userText(messages: readonly { role: string; content: string }[]): string {
@@ -231,6 +236,8 @@ describe('buildPrompt', () => {
           startingAbilities: [],
           abilities: [],
           talents: [],
+          utilityAbilities: [],
+          utilityTalents: [],
         },
       }),
     );
@@ -243,6 +250,8 @@ describe('the prompt and build coherence', () => {
     ...retrieval,
     theme,
     talents: [candidate({ card: piercingIce, themes: ['frost'], onTheme: 1 })],
+    utilityAbilities: [],
+    utilityTalents: [],
   });
 
   const user = (r: RetrievalResult) => buildPrompt({ idea: 'frost', retrieval: r })[1]!.content;
@@ -275,6 +284,8 @@ describe('the prompt and build coherence', () => {
     const hybrid: RetrievalResult = {
       ...retrieval,
       talents: [candidate({ card: piercingIce, themes: ['physical', 'frost'] })],
+      utilityAbilities: [],
+      utilityTalents: [],
     };
     expect(user(hybrid)).toContain('theme: Physical + Frost');
   });
@@ -311,5 +322,87 @@ describe('the prompt and build coherence', () => {
 
   it('says nothing about a theme on a card that carries none', () => {
     expect(user(retrieval)).not.toContain('theme:');
+  });
+});
+
+/**
+ * The watchlist, and the utility candidates that feed it. A different kind of
+ * claim from the loadout: level grants are dice the player cannot choose,
+ * reroll or decline, so this is a reading list and the prompt has to say so.
+ */
+describe('the prompt and the watchlist', () => {
+  const evocation = card({
+    spell: 12051,
+    name: 'Evocation',
+    description: 'Restores 60% of your total mana.',
+    tags: ['Power Type: Mana Regeneration'],
+  });
+  const precision = card({
+    spell: 29438,
+    name: 'Precision',
+    families: ['TALENT'],
+    description: 'Increases your chance to hit with all spells and attacks by $s1%.',
+  });
+
+  const withUtility: RetrievalResult = {
+    ...retrieval,
+    utilityAbilities: [candidate({ card: evocation, score: 0, utilities: ['resource'] })],
+    utilityTalents: [candidate({ card: precision, score: 0, utilities: ['accuracy'] })],
+  };
+
+  const system = () => buildPrompt({ idea: 'frost', retrieval: withUtility })[0]!.content;
+  const user = () => userText(buildPrompt({ idea: 'frost', retrieval: withUtility }));
+
+  it('says a grant cannot be chosen, so the watchlist is not a plan', () => {
+    // The failure this prevents: "take this at level 24" is advice about
+    // something the game never offers a decision on.
+    expect(system()).toMatch(/cannot choose, reroll or decline/i);
+    expect(system()).toMatch(/not a plan/i);
+  });
+
+  it('asks for the two watchlist fields in the JSON shape', () => {
+    expect(system()).toContain('"watchAbilities"');
+    expect(system()).toContain('"watchTalents"');
+  });
+
+  it('states the caps as caps rather than as targets', () => {
+    expect(system()).toMatch(/a cap, not a target/i);
+  });
+
+  it('forbids repeating a loadout pick as a lucky roll', () => {
+    expect(system()).toMatch(/do not repeat anything you put in the loadout/i);
+  });
+
+  it('requires a utility pick to be justified by a need the build has', () => {
+    // An unconditional "take mana regeneration" is noise for a rage build.
+    expect(system()).toMatch(/only if this loadout\s+actually has that need/i);
+  });
+
+  it('lists the utility candidates in their own section, marked watchlist-only', () => {
+    const text = user();
+    const heading = text.indexOf('Candidate UTILITY cards');
+    expect(heading).toBeGreaterThan(text.indexOf('Candidate TALENT cards'));
+    expect(text).toMatch(/WATCHLIST only/);
+    expect(text.indexOf('[12051] Evocation')).toBeGreaterThan(heading);
+    expect(text.indexOf('[29438] Precision')).toBeGreaterThan(heading);
+  });
+
+  it('explains what each need means, so the model can check it against the loadout', () => {
+    // The label alone cannot support the judgement; the sentence can.
+    expect(user()).toContain('Resource sustain: the build runs out of mana, energy or rage');
+    expect(user()).toContain('Accuracy: the build depends on attacks and spells actually landing');
+  });
+
+  it('names only the needs actually present in the candidate lists', () => {
+    expect(user()).not.toContain('Mobility:');
+  });
+
+  it('marks the needs a candidate covers on its own line', () => {
+    expect(user()).toContain('covers: Resource sustain');
+  });
+
+  it('omits the section entirely when there are no utility candidates', () => {
+    const text = userText(buildPrompt({ idea: 'frost', retrieval }));
+    expect(text).not.toContain('Candidate UTILITY cards');
   });
 });

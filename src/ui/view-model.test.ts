@@ -7,6 +7,7 @@ import { NO_THEME } from '../retrieval/theme.ts';
 import {
   cardTitle,
   candidatesById,
+  GROUP_LABELS,
   evidenceNotes,
   originLabel,
   problemHeadline,
@@ -46,6 +47,7 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
     coPick: 0,
     scarcity: 0,
     themes: [],
+    utilities: [],
     onTheme: 0,
     required: false,
     ...overrides,
@@ -137,6 +139,8 @@ describe('candidatesById', () => {
       startingAbilities: [candidate({ card: card({ spell: 5, requiredLevel: 1 }) })],
       abilities: [candidate({ card: card({ spell: 10 }) })],
       talents: [candidate({ card: card({ spell: 20, families: ['TALENT'] }) })],
+      utilityAbilities: [],
+      utilityTalents: [],
       terms: ['frost'],
       theme: NO_THEME,
     };
@@ -237,6 +241,8 @@ describe('shortlistLine', () => {
       startingAbilities: [candidate()],
       abilities: [candidate()],
       talents: [],
+      utilityAbilities: [],
+      utilityTalents: [],
       terms: ['frost', 'nova'],
       theme: NO_THEME,
     });
@@ -250,11 +256,49 @@ describe('shortlistLine', () => {
       startingAbilities: [],
       abilities: [],
       talents: [candidate()],
+      utilityAbilities: [],
+      utilityTalents: [],
       terms: [],
       theme: NO_THEME,
     });
     expect(line).toBe(
       '0 starting ability, 0 ability card and 1 talent candidates, from the cards you marked build-defining.',
     );
+  });
+});
+
+describe('the watchlist in the view model', () => {
+  it('names the watchlist groups as rolls, never as picks', () => {
+    // The player cannot choose a level grant. A heading like "Abilities to
+    // take" would promise a decision the game never offers.
+    expect(GROUP_LABELS.watchAbilities).toBe('Abilities worth rolling');
+    expect(GROUP_LABELS.watchTalents).toBe('Talents worth rolling');
+    for (const label of [GROUP_LABELS.watchAbilities, GROUP_LABELS.watchTalents]) {
+      expect(label).not.toMatch(/take|pick|choose/i);
+    }
+  });
+
+  it('explains a utility candidate by the need it covers', () => {
+    // Often the only note there is: those cards are on the list for the need
+    // they fill, not for matching anything the player typed.
+    expect(evidenceNotes(candidate({ score: 0, utilities: ['resource'] }))).toEqual([
+      'covers resource sustain',
+    ]);
+  });
+
+  it('indexes the utility lists so a watchlist pick can show its evidence', () => {
+    const retrieval: RetrievalResult = {
+      startingAbilities: [],
+      abilities: [],
+      talents: [],
+      utilityAbilities: [candidate({ card: card({ spell: 30 }), utilities: ['resource'] })],
+      utilityTalents: [
+        candidate({ card: card({ spell: 31, families: ['TALENT'] }), utilities: ['accuracy'] }),
+      ],
+      terms: ['frost'],
+      theme: NO_THEME,
+    };
+    expect(candidatesById(retrieval).get(30)?.utilities).toEqual(['resource']);
+    expect(candidatesById(retrieval).get(31)?.utilities).toEqual(['accuracy']);
   });
 });

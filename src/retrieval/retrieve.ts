@@ -46,6 +46,7 @@ import type { CatalogCard, CatalogFile } from '../data/catalog-data.ts';
 import { coPickBoost, type SuggestionFile } from '../data/suggestion-data.ts';
 import { cardScarcity, isStartingAbility } from '../domain/cards.ts';
 import { cardThemes, type ThemeId } from '../domain/themes.ts';
+import { cardUtilities, type UtilityId } from '../domain/utility.ts';
 import { deriveBuildTheme, themeFit, type BuildTheme } from './theme.ts';
 import { tokenize } from './text.ts';
 
@@ -132,6 +133,28 @@ const THEME_WEIGHT = 0.25;
  */
 const THEME_QUOTA = 0.5;
 
+/**
+ * Candidates in each utility list, per family.
+ *
+ * These are the cards offered for the *watchlist* — what a random grant is
+ * worth if the dice produce it — not for the twelve slots. They are off-theme
+ * by construction, so the list is smaller than the shortlists: it exists to
+ * cover the handful of needs a build has beyond its axis, and a long one would
+ * be a second shortlist competing with the first.
+ */
+const UTILITY_LIMIT = 18;
+
+/**
+ * Candidates any single need may contribute to a utility list.
+ *
+ * Without a cap the list is whatever need happens to be most common in the
+ * catalog — `cooldown` matches 209 talents and `accuracy` 18, so a pure ranking
+ * would return a page of cooldown talents and never mention hit rating. The cap
+ * is what makes the list a *spread over needs* rather than a ranking, which is
+ * the only shape that lets the model pick the needs this build actually has.
+ */
+const UTILITY_PER_NEED = 2;
+
 interface Doc {
   readonly card: CatalogCard;
   readonly tf: ReadonlyMap<string, number>;
@@ -144,6 +167,12 @@ interface Doc {
    * once per card at load, not once per card per request.
    */
   readonly themes: readonly ThemeId[];
+  /**
+   * The general needs the card serves — accuracy, resource sustain, mobility.
+   * Computed here for the same reason as `themes`, and orthogonal to them: a
+   * card may carry both, either or neither.
+   */
+  readonly utilities: readonly UtilityId[];
 }
 
 export interface CardIndex {
@@ -184,7 +213,14 @@ export function buildIndex(catalog: CatalogFile): CardIndex {
 
     for (const term of tf.keys()) df.set(term, (df.get(term) ?? 0) + 1);
     totalLength += length;
-    docs.push({ card, tf, length, tagTerms, themes: cardThemes(card) });
+    docs.push({
+      card,
+      tf,
+      length,
+      tagTerms,
+      themes: cardThemes(card),
+      utilities: cardUtilities(card),
+    });
   }
 
   return { docs, df, avgLength: docs.length > 0 ? totalLength / docs.length : 0 };
@@ -250,6 +286,12 @@ export interface Candidate {
    * is off-theme.
    */
   readonly themes: readonly ThemeId[];
+  /**
+   * The general needs this card serves, orthogonal to `themes`. Populated on
+   * every candidate, not only the utility lists, because a card can be both
+   * on-theme and a source of mana — and that is the best kind of pick.
+   */
+  readonly utilities: readonly UtilityId[];
   /** 1 if the card is on the build's theme, 0 otherwise. See `themeFit`. */
   readonly onTheme: number;
   /** The player marked this build-defining. It must survive into the loadout. */
@@ -262,6 +304,23 @@ export interface RetrievalResult {
   /** Abilities that are not level-1 available, so they can only be slotted as cards. */
   readonly abilities: readonly Candidate[];
   readonly talents: readonly Candidate[];
+  /**
+   * Off-axis cards that serve a general need — accuracy, resource sustain,
+   * mobility — for the **watchlist**, not for the twelve slots.
+   *
+   * Separate lists rather than a fourth section of the shortlist, because they
+   * are selected on a different question. The shortlist answers "what is this
+   * build made of"; these answer "what else is worth having if the dice offer
+   * it". They are drawn from the whole pool regardless of whether the idea
+   * matched them, which is the point: nothing in "a frost mage that freezes
+   * everything" will ever retrieve a mana-regeneration talent, and the build
+   * still wants one.
+   *
+   * Disjoint from the three shortlists above: a card already offered there is
+   * not repeated here.
+   */
+  readonly utilityAbilities: readonly Candidate[];
+  readonly utilityTalents: readonly Candidate[];
   /** Terms the query reduced to. Empty means the idea carried no usable signal. */
   readonly terms: readonly string[];
   /**
@@ -339,6 +398,8 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
   const startingAbilities: Scored[] = [];
   const abilities: Scored[] = [];
   const talents: Scored[] = [];
+  const utilityAbilities: Scored[] = [];
+  const utilityTalents: Scored[] = [];
 
   for (const doc of index.docs) {
     const card = doc.card;
@@ -353,27 +414,101 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
     const coPick =
       query.suggestions && !isRequired ? coPickBoost(query.suggestions, required, card.spell) : 0;
 
+    const entry = { ...scored, coPick, required: isRequired };
+
+    // The utility pool is deliberately not gated on the query. A build's need
+    // for mana back has nothing to do with the words the player typed, so
+    // requiring a text match here would return exactly the cards the shortlist
+    // already has and none of the ones it is missing.
+    if (doc.utilities.length > 0) {
+      if (isAbility) utilityAbilities.push(entry);
+      else utilityTalents.push(entry);
+    }
+
     // With an idea to go on, the text decides membership and the prior only
     // reorders: a card the query never matched must not ride in on co-picks.
     // Without one, the prior is all there is, so it selects. A build-defining
     // card skips the question entirely -- it is in by the player's decision.
     if (!isRequired && (terms.length > 0 ? scored.text === 0 : coPick === 0)) continue;
 
-    const entry = { ...scored, coPick, required: isRequired };
     if (!isAbility) talents.push(entry);
     else if (isStartingAbility(card)) startingAbilities.push(entry);
     else abilities.push(entry);
   }
 
+  // Inference sees the three shortlists only. The utility pool is off-axis by
+  // construction and is most of the catalog, so letting it vote on the build's
+  // theme would drown the signal it is meant to complement.
   const theme = buildTheme(terms, [startingAbilities, abilities, talents]);
 
-  return {
-    terms,
-    theme,
+  const ranked = {
     startingAbilities: rank(startingAbilities, limit, theme),
     abilities: rank(abilities, limit, theme),
     talents: rank(talents, limit, theme),
   };
+
+  // No build, no watchlist. An empty shortlist means the query said nothing the
+  // catalog recognised, and a page of general-purpose utility cards would be an
+  // answer to a question nobody asked.
+  const empty =
+    ranked.startingAbilities.length === 0 &&
+    ranked.abilities.length === 0 &&
+    ranked.talents.length === 0;
+
+  const shortlisted = new Set(
+    [...ranked.startingAbilities, ...ranked.abilities, ...ranked.talents].map((c) => c.card.spell),
+  );
+
+  return {
+    terms,
+    theme,
+    ...ranked,
+    utilityAbilities: empty ? [] : rankUtility(utilityAbilities, theme, shortlisted),
+    utilityTalents: empty ? [] : rankUtility(utilityTalents, theme, shortlisted),
+  };
+}
+
+/**
+ * Picks the utility candidates for one family: best first, spread over needs.
+ *
+ * Ranked by the same priors as the shortlist, so a card that is *both* on the
+ * build's axis and a source of mana leads — that is the pick with no cost. Text
+ * score still counts where there is one, but most of this pool never matched the
+ * query at all and sits at zero, which is expected rather than a defect.
+ *
+ * Then the per-need cap, and it is doing the real work. Ranking alone returns
+ * the needs the catalog happens to be full of; the cap turns the list into
+ * coverage, so every need the vocabulary knows about gets its two best cards in
+ * front of the model and the model decides which needs this build actually has.
+ * A card serving several needs counts against all of them, because it genuinely
+ * covers all of them.
+ *
+ * Cards already on the shortlist are excluded: they are in the prompt once
+ * already, and a second listing would spend tokens to say nothing.
+ */
+function rankUtility(
+  scored: readonly Scored[],
+  theme: BuildTheme,
+  shortlisted: ReadonlySet<number>,
+): Candidate[] {
+  const eligible = scored.filter((s) => !shortlisted.has(s.doc.card.spell));
+  const top = eligible.reduce((max, s) => Math.max(max, s.text), 0);
+
+  const ranked = eligible
+    .map((s) => toCandidate(s, top, theme))
+    .sort((a, b) => priors(b) - priors(a));
+
+  const used = new Map<UtilityId, number>();
+  const chosen: Candidate[] = [];
+
+  for (const candidate of ranked) {
+    if (chosen.length >= UTILITY_LIMIT) break;
+    if (!candidate.utilities.some((u) => (used.get(u) ?? 0) < UTILITY_PER_NEED)) continue;
+    for (const u of candidate.utilities) used.set(u, (used.get(u) ?? 0) + 1);
+    chosen.push(candidate);
+  }
+
+  return chosen;
 }
 
 /**
@@ -426,25 +561,47 @@ function buildTheme(terms: readonly string[], groups: readonly (readonly Scored[
  * hid real cards on the strength of a guess would be the one failure mode this
  * module is built to prevent.
  */
+/**
+ * One scored document as a candidate, with its text score normalised against
+ * `top` -- the best score in whichever list it is being ranked for. Raw BM25 is
+ * only meaningful against its own pool, and the four lists are chosen
+ * independently.
+ */
+/**
+ * The three priors, summed onto the normalised text score.
+ *
+ * Adding rather than sorting by each in turn bounds every one of them by
+ * construction: a card has to be within a prior's weight of another on text
+ * before that prior can reorder them, so none can pull a card past one the query
+ * clearly matched better. See each constant for why it is the size it is.
+ */
+function priors(c: Candidate): number {
+  return (
+    c.score + THEME_WEIGHT * c.onTheme + CO_PICK_WEIGHT * c.coPick + RARITY_WEIGHT * c.scarcity
+  );
+}
+
+function toCandidate(s: Scored, top: number, theme: BuildTheme): Candidate {
+  return {
+    card: s.doc.card,
+    score: top > 0 ? s.text / top : 0,
+    matchedTerms: s.matchedTerms,
+    matchedTags: s.matchedTags,
+    coPick: s.coPick,
+    scarcity: cardScarcity(s.doc.card),
+    themes: s.doc.themes,
+    utilities: s.doc.utilities,
+    onTheme: themeFit(theme, s.doc.themes),
+    required: s.required,
+  };
+}
+
 function rank(scored: readonly Scored[], limit: number, theme: BuildTheme): Candidate[] {
   const top = scored.reduce((max, s) => Math.max(max, s.text), 0);
   const requiredCount = scored.filter((s) => s.required).length;
 
-  const priors = (c: Candidate) =>
-    c.score + THEME_WEIGHT * c.onTheme + CO_PICK_WEIGHT * c.coPick + RARITY_WEIGHT * c.scarcity;
-
   const ranked = scored
-    .map((s) => ({
-      card: s.doc.card,
-      score: top > 0 ? s.text / top : 0,
-      matchedTerms: s.matchedTerms,
-      matchedTags: s.matchedTags,
-      coPick: s.coPick,
-      scarcity: cardScarcity(s.doc.card),
-      themes: s.doc.themes,
-      onTheme: themeFit(theme, s.doc.themes),
-      required: s.required,
-    }))
+    .map((s) => toCandidate(s, top, theme))
     .sort((a, b) => Number(b.required) - Number(a.required) || priors(b) - priors(a));
 
   const size = Math.max(limit, requiredCount);

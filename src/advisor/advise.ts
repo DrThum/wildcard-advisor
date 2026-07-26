@@ -27,13 +27,15 @@ import { parseAdvice, type Advice } from './response.ts';
 const TEMPERATURE = 0.3;
 
 /**
- * Sixteen picks with a sentence each, plus a summary and caveats, is comfortably
- * under 1,000 tokens. The budget is four times that because a truncated reply is
- * unparseable JSON, and because `reasoning: 'off'` below is a request the
- * provider may ignore — when it does, the thinking is charged to this same
- * budget and can swallow all of it before the answer starts.
+ * Sixteen loadout picks and up to twenty-four watchlist entries, a sentence
+ * each, plus a summary and caveats, is roughly 2,500 tokens. The budget is
+ * three times that because a truncated reply is unparseable JSON — the one
+ * failure `parseAdvice` cannot degrade gracefully — and because
+ * `reasoning: 'off'` below is a request the provider may ignore. When it does,
+ * the thinking is charged to this same budget and can swallow all of it before
+ * the answer starts.
  */
-const MAX_OUTPUT_TOKENS = 4000;
+const MAX_OUTPUT_TOKENS = 8000;
 
 export interface AdviseOptions {
   readonly idea?: string;

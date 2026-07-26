@@ -410,3 +410,110 @@ describe('retrieve and the build theme', () => {
     expect(without.talents.every((c) => c.onTheme === 0)).toBe(true);
   });
 });
+
+/**
+ * The utility lists answer a different question from the three shortlists:
+ * not "what is this build made of" but "what else is worth having if the dice
+ * offer it". So they are populated from the whole pool, without regard to the
+ * query, and they never overlap the shortlists.
+ */
+const utilityCatalog: CatalogFile = {
+  ...catalog,
+  cards: [
+    ...CARDS,
+    card({
+      spell: 20,
+      name: 'Evocation',
+      description: 'Channelled. Restores 60% of your total mana.',
+      tags: ['Power Type: Mana Regeneration'],
+    }),
+    card({
+      spell: 21,
+      name: 'Blink',
+      description: 'Teleports you 20 yards forward.',
+    }),
+    card({
+      spell: 22,
+      name: 'Precision',
+      description: 'Increases your chance to hit with all spells and attacks by 3%.',
+      families: ['TALENT'],
+    }),
+    card({
+      spell: 23,
+      name: 'Arcane Concentration',
+      description: 'Reduces the mana cost of your spells by 10%.',
+      families: ['TALENT'],
+    }),
+    card({
+      spell: 24,
+      name: 'Frost Channeling',
+      description: 'Reduces the mana cost of your Frost spells by 10%.',
+      families: ['TALENT'],
+      tags: ['Ability School: Frost'],
+    }),
+  ],
+};
+const utilityIndex = buildIndex(utilityCatalog);
+
+describe('utility candidates', () => {
+  it('offers cards the query never matched, which is the whole point', () => {
+    // Nothing in "frost and freezing enemies" will ever retrieve a mana
+    // talent, and the build still wants one.
+    const { utilityAbilities, utilityTalents } = retrieve(utilityIndex, {
+      idea: 'frost and freezing enemies',
+    });
+    expect(names(utilityAbilities)).toContain('Evocation');
+    expect(names(utilityTalents)).toContain('Precision');
+  });
+
+  it('never repeats a card the shortlist already offers', () => {
+    // Frost Channeling is on the build's axis, so it is shortlisted as a talent
+    // card and must not also appear as a utility candidate -- the model would
+    // be reading the same card twice under two different framings.
+    const { talents, utilityTalents } = retrieve(utilityIndex, { idea: 'frost' });
+    expect(names(talents)).toContain('Frost Channeling');
+    expect(names(utilityTalents)).not.toContain('Frost Channeling');
+  });
+
+  it('reports the needs each candidate covers', () => {
+    const { utilityAbilities } = retrieve(utilityIndex, { idea: 'frost' });
+    const evocation = utilityAbilities.find((c) => c.card.name === 'Evocation');
+    expect(evocation?.utilities).toEqual(['resource']);
+  });
+
+  it('populates utilities on shortlisted candidates too', () => {
+    // A card that is both on-theme and a source of mana is the pick that costs
+    // nothing, and neither the prompt nor the UI can see that without this.
+    const { talents } = retrieve(utilityIndex, { idea: 'frost' });
+    const channeling = talents.find((c) => c.card.name === 'Frost Channeling');
+    expect(channeling?.utilities).toEqual(['resource']);
+  });
+
+  it('spreads over needs rather than returning the most common one', () => {
+    // `cooldown` matches 209 talents in the real catalog and `accuracy` 18, so
+    // a pure ranking would never mention hit rating. The per-need cap is what
+    // makes the list coverage instead of a ranking.
+    const { utilityTalents } = retrieve(utilityIndex, { idea: 'frost' });
+    const needs = utilityTalents.flatMap((c) => c.utilities);
+    expect(new Set(needs).size).toBeGreaterThan(1);
+    for (const need of new Set(needs)) {
+      expect(needs.filter((n) => n === need).length).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it('returns nothing when the query matched nothing at all', () => {
+    // No build, no watchlist. A page of general-purpose utility cards would be
+    // an answer to a question nobody asked.
+    const result = retrieve(utilityIndex, { idea: 'xyzzy nonexistent' });
+    expect(result.abilities).toEqual([]);
+    expect(result.utilityAbilities).toEqual([]);
+    expect(result.utilityTalents).toEqual([]);
+  });
+
+  it('does not let the utility pool vote on the build theme', () => {
+    // The pool is off-axis by construction and is a third of the catalog, so
+    // letting it into inference would drown the signal it complements.
+    const themed = retrieve(utilityIndex, { idea: 'frost' });
+    expect(themed.theme.themes).toEqual(['frost']);
+  });
+});

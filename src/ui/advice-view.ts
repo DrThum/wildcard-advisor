@@ -14,7 +14,13 @@
  *   why a card was on the table, rather than taking the model's word for it.
  */
 
-import { ABILITY_CARD_PICKS, STARTING_ABILITIES, TALENT_CARD_PICKS } from '../advisor/prompt.ts';
+import {
+  ABILITY_CARD_PICKS,
+  STARTING_ABILITIES,
+  TALENT_CARD_PICKS,
+  WATCH_ABILITIES,
+  WATCH_TALENTS,
+} from '../advisor/prompt.ts';
 import { describeForPrompt } from '../advisor/prompt.ts';
 import type { AdviceResult } from '../advisor/advise.ts';
 import type { AdviceGroup, AdvicePick } from '../advisor/response.ts';
@@ -48,7 +54,18 @@ const SLOTS: Readonly<Record<AdviceGroup, number>> = {
   startingAbilities: STARTING_ABILITIES,
   abilityCards: ABILITY_CARD_PICKS,
   talentCards: TALENT_CARD_PICKS,
+  watchAbilities: WATCH_ABILITIES,
+  watchTalents: WATCH_TALENTS,
 };
+
+/**
+ * Groups where the count is a game rule, so `3 / 6` means something is missing.
+ *
+ * The watchlist caps are this app's own number and a shorter list is the model
+ * exercising judgement, so showing `8 / 12` there would invent a shortfall the
+ * player should not go looking for.
+ */
+const COUNTED: readonly AdviceGroup[] = ['startingAbilities', 'abilityCards', 'talentCards'];
 
 const GROUP_NOTES: Readonly<Record<AdviceGroup, string>> = {
   startingAbilities:
@@ -60,6 +77,15 @@ const GROUP_NOTES: Readonly<Record<AdviceGroup, string>> = {
     'so which copy you have decides the split.',
   talentCards:
     'Slotted talent cards, in priority order. Same three-and-three split, and the same reason.',
+  // The wording here is load-bearing. Grants are dice: there is no choice, no
+  // reroll, no decline. Anything that reads as "take this one" would promise a
+  // decision the game never offers.
+  watchAbilities:
+    'Not picks — the ability granted at every even level from 10 to 60 is random and cannot be ' +
+    'chosen or rerolled. These are the rolls worth building around if they land, most useful first.',
+  watchTalents:
+    'The same, for the talent granted at every odd level. Some of these are here for a general ' +
+    'need rather than the build’s theme — the reason is in each line.',
 };
 
 export function renderAdvice(result: AdviceResult): HTMLElement {
@@ -74,6 +100,14 @@ export function renderAdvice(result: AdviceResult): HTMLElement {
     renderGroup('startingAbilities', advice.startingAbilities, candidates),
     renderGroup('abilityCards', advice.abilityCards, candidates),
     renderGroup('talentCards', advice.talentCards, candidates),
+    // After the loadout, always: the loadout is what the player acts on, and
+    // the watchlist is what they read while levelling.
+    advice.watchAbilities.length > 0
+      ? renderGroup('watchAbilities', advice.watchAbilities, candidates)
+      : null,
+    advice.watchTalents.length > 0
+      ? renderGroup('watchTalents', advice.watchTalents, candidates)
+      : null,
     advice.caveats
       ? h('section', { class: 'caveats' }, [
           h('h3', { text: 'Caveats' }),
@@ -112,12 +146,14 @@ function renderGroup(
   picks: readonly AdvicePick[],
   candidates: ReadonlyMap<number, Candidate>,
 ): HTMLElement {
-  const slots = SLOTS[group];
+  const counted = COUNTED.includes(group);
 
-  return h('section', { class: 'group' }, [
+  return h('section', { class: counted ? 'group' : 'group watchlist' }, [
     h('h3', {}, [
       h('span', { text: GROUP_LABELS[group] }),
-      h('span', { class: 'slot-count', text: slotCount(picks.length, slots) }),
+      counted
+        ? h('span', { class: 'slot-count', text: slotCount(picks.length, SLOTS[group]) })
+        : h('span', { class: 'slot-count', text: String(picks.length) }),
     ]),
     h('p', { class: 'note', text: GROUP_NOTES[group] }),
     picks.length === 0
@@ -185,6 +221,25 @@ function renderShortlist(result: AdviceResult): HTMLElement {
       renderCandidateList('Ability cards', retrieval.abilities),
       renderCandidateList('Talents', retrieval.talents),
     ]),
+    // Shown apart from the three shortlists because they were chosen on a
+    // different question: not "what is this build made of" but "what else is
+    // worth having". They never had to match the request to be here, so listing
+    // them alongside cards that did would misrepresent both.
+    retrieval.utilityAbilities.length > 0 || retrieval.utilityTalents.length > 0
+      ? h('div', {}, [
+          h('p', {
+            class: 'note',
+            text:
+              'Watchlist candidates were picked for covering a general need — accuracy, mana, ' +
+              'mobility — rather than for matching your idea, and could only be suggested as ' +
+              'rolls to watch for, never slotted.',
+          }),
+          h('div', { class: 'shortlist-columns' }, [
+            renderCandidateList('Utility abilities', retrieval.utilityAbilities),
+            renderCandidateList('Utility talents', retrieval.utilityTalents),
+          ]),
+        ])
+      : null,
   ]);
 }
 

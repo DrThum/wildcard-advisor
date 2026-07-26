@@ -18,6 +18,7 @@ import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import type { AdviceGroup, AdviceProblem } from '../advisor/response.ts';
 import { cardRarity, isStartingAbility } from '../domain/cards.ts';
+import { utilityLabel } from '../domain/utility.ts';
 
 /** Full title of a card: "Frostbolt (Rank 3)". */
 export function cardTitle(card: CatalogCard): string {
@@ -97,6 +98,8 @@ export function candidatesById(retrieval: RetrievalResult): Map<number, Candidat
     ...retrieval.startingAbilities,
     ...retrieval.abilities,
     ...retrieval.talents,
+    ...retrieval.utilityAbilities,
+    ...retrieval.utilityTalents,
   ]) {
     map.set(candidate.card.spell, candidate);
   }
@@ -133,6 +136,12 @@ export function evidenceNotes(candidate: Candidate): string[] {
         : 'commonly picked together by Ascension players',
     );
   }
+  // Last, and only where there is something else to qualify: for a utility
+  // candidate this is often the *only* note, because those cards are on the
+  // list for the need they cover rather than for matching anything typed.
+  if (candidate.utilities.length > 0) {
+    notes.push(`covers ${candidate.utilities.map(utilityLabel).join(', ').toLowerCase()}`);
+  }
 
   return notes;
 }
@@ -141,6 +150,11 @@ export const GROUP_LABELS: Readonly<Record<AdviceGroup, string>> = {
   startingAbilities: 'Starting abilities',
   abilityCards: 'Ability cards',
   talentCards: 'Talent cards',
+  // Named for what they are: rolls, not choices. The player cannot pick a level
+  // grant, so a heading like "Abilities to take" would promise a decision the
+  // game never offers.
+  watchAbilities: 'Abilities worth rolling',
+  watchTalents: 'Talents worth rolling',
 };
 
 /**
