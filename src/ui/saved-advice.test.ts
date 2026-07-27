@@ -50,6 +50,7 @@ function result(): AdviceResult {
       talentCards: [],
       watchAbilities: [],
       watchTalents: [],
+      path: null,
       caveats: '',
       problems: [],
     },
@@ -112,5 +113,40 @@ describe('decodeAdvice', () => {
     const saved = roundTrip(result()) as { retrieval: Record<string, unknown> };
     delete saved.retrieval.theme;
     expect(decodeAdvice(saved)).toBeNull();
+  });
+});
+
+describe('decodeAdvice — the Path', () => {
+  it('round-trips a recommended Path', () => {
+    const stored = result();
+    const withPath = {
+      ...stored,
+      advice: {
+        ...stored.advice,
+        path: {
+          path: { spell: 84864, name: 'Path of Strength', description: 'Bonus Strength.', icon: null },
+          why: 'the loadout is Strength-scaling melee.',
+        },
+      },
+    };
+    const restored = decodeAdvice(JSON.parse(JSON.stringify(withPath)));
+    expect(restored?.advice.path?.path.name).toBe('Path of Strength');
+  });
+
+  it('accepts a loadout stored before Paths existed', () => {
+    // Dropping it would cost the player a perfectly good answer over a field
+    // the renderer already treats as optional.
+    const stored = JSON.parse(JSON.stringify(result())) as { advice: Record<string, unknown> };
+    delete stored.advice.path;
+    expect(decodeAdvice(stored)).not.toBeNull();
+  });
+
+  it('rejects a Path that is present but broken', () => {
+    const stored = result();
+    const broken = {
+      ...stored,
+      advice: { ...stored.advice, path: { path: { spell: 84864 }, why: 'x' } },
+    };
+    expect(decodeAdvice(JSON.parse(JSON.stringify(broken)))).toBeNull();
   });
 });

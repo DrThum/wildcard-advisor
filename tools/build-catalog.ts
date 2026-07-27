@@ -18,6 +18,8 @@ import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { parseDbc, type DbcTable } from './dbc/reader.ts';
 import {
+  ADVANCEMENT_TYPE_PATH,
+  CHARACTER_ADVANCEMENT,
   SKILL_CARD,
   SKILL_LINE,
   SKILL_LINE_ABILITY,
@@ -61,20 +63,38 @@ export interface CatalogCard {
   readonly tags: readonly string[];
 }
 
+/**
+ * One of the five Paths — a stat specialisation, not a card.
+ *
+ * Kept beside the cards rather than among them: a Path is never slotted, never
+ * granted, never owned, and putting it in `cards` would put it in retrieval's
+ * index and in the four groups the player actually picks. It is chosen once,
+ * outside the loadout entirely, and can be swapped at any time for nothing.
+ */
+export interface CatalogPath {
+  readonly spell: number;
+  readonly name: string;
+  readonly description: string;
+  readonly icon: string | null;
+}
+
 export interface CatalogFile {
   readonly capturedAt: string;
   readonly sourceModifiedAt: string;
   readonly counts: Readonly<Record<string, number>>;
   readonly cards: readonly CatalogCard[];
+  readonly paths: readonly CatalogPath[];
 }
 
 // --------------------------------------------------------------------------
 // Loading
 // --------------------------------------------------------------------------
 
-function loadDbc(path: string, expectedFields: number): DbcTable {
+function loadDbc(path: string, expectedFields: number, fromRecordSize = false): DbcTable {
   const buf = readFileSync(path);
-  const table = parseDbc(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  const table = parseDbc(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), {
+    fieldCountFromRecordSize: fromRecordSize,
+  });
   assertFieldCount(table.fieldCount, expectedFields, basename(path));
   return table;
 }
@@ -160,6 +180,37 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
     `${clientDir}/patch-S/DBFilesClient/SpellTagTypes.dbc`,
     SPELL_TAG_TYPES.fieldCount,
   );
+  const advancementDbc = loadDbc(
+    `${clientDir}/patch-M/DBFilesClient/CharacterAdvancement.dbc`,
+    CHARACTER_ADVANCEMENT.fieldCount,
+    true,
+  );
+
+  // --- the Paths, which are not cards --------------------------------------
+  // Selected by advancement type rather than by name, so a renamed or added
+  // Path still comes through. `isStringStart` guards the type read: small ints
+  // in this table resolve to mid-string fragments, and a fragment that happened
+  // to read "None" would silently admit a row that is not a Path.
+  const pathRows = [...advancementDbc.records()].filter((r) => {
+    const offset = advancementDbc.getUint(r, CHARACTER_ADVANCEMENT.type);
+    return (
+      advancementDbc.isStringStart(offset) &&
+      advancementDbc.readStringAt(offset) === ADVANCEMENT_TYPE_PATH
+    );
+  });
+  if (pathRows.length === 0) {
+    throw new Error(
+      `CharacterAdvancement.dbc yielded no rows of type "${ADVANCEMENT_TYPE_PATH}". Either the ` +
+        `layout has shifted or Ascension renamed the type; do not ship a catalog with no Paths.`,
+    );
+  }
+  const pathIds = new Map<number, string | null>();
+  for (const r of pathRows) {
+    pathIds.set(
+      advancementDbc.getUint(r, CHARACTER_ADVANCEMENT.spell),
+      advancementDbc.getString(r, CHARACTER_ADVANCEMENT.icon) || null,
+    );
+  }
 
   // --- the card pool defines the universe ---------------------------------
   interface PoolEntry {
@@ -188,12 +239,34 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
   const names = new Map<number, string>();
   const ranks = new Map<number, string>();
   const descriptions = new Map<number, string>();
+  const paths: CatalogPath[] = [];
   for (const r of spell.records()) {
     const id = spell.getUint(r, SPELL.id);
+    if (pathIds.has(id)) {
+      const name = spell.getString(r, SPELL.name) ?? '';
+      // The description carries the stat grants; the tooltip carries the same
+      // ground covered as general stat advice. Prefer the description and fall
+      // back, because a Path with no text is a Path the advisor cannot justify.
+      const text =
+        spell.getString(r, SPELL.description) || spell.getString(r, SPELL.tooltip) || '';
+      if (!name || !text) {
+        throw new Error(
+          `Path spell ${String(id)} has no ${name ? 'description' : 'name'} in Spell.dbc; ` +
+            `CharacterAdvancement.dbc and Spell.dbc disagree about what exists.`,
+        );
+      }
+      paths.push({ spell: id, name, description: text, icon: pathIds.get(id) ?? null });
+    }
     if (!pool.has(id)) continue; // only the pool matters
     names.set(id, spell.getString(r, SPELL.name) ?? '');
     ranks.set(id, spell.getString(r, SPELL.rank) ?? '');
     descriptions.set(id, spell.getString(r, SPELL.description) ?? '');
+  }
+  if (paths.length !== pathIds.size) {
+    throw new Error(
+      `${String(pathIds.size)} Paths in CharacterAdvancement.dbc but ${String(paths.length)} ` +
+        `resolved against Spell.dbc; the two files came from different client versions.`,
+    );
   }
 
   // --- class/tab, source 1: CharacterAdvancementData.json -------------------
@@ -242,6 +315,7 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
   // --- assemble ------------------------------------------------------------
   const counts: Record<string, number> = {
     cards: 0,
+    paths: paths.length,
     missingName: 0,
     classFromAdvancement: 0,
     classFromSkillLine: 0,
@@ -315,6 +389,7 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
     sourceModifiedAt: statSync(spellPath).mtime.toISOString(),
     counts,
     cards,
+    paths,
   };
 }
 
@@ -338,6 +413,7 @@ function main(): void {
   const { counts } = catalog;
   console.log(`wrote ${out}`);
   console.log(`  cards:                 ${counts.cards}`);
+  console.log(`  paths:                 ${counts.paths} (${catalog.paths.map((p) => p.name).join(', ')})`);
   console.log(`  class via advancement: ${counts.classFromAdvancement}`);
   console.log(`  class via skill line:  ${counts.classFromSkillLine}`);
   console.log(`  class unknown:         ${counts.classUnknown}`);

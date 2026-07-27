@@ -16,7 +16,7 @@
 
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
-import type { AdviceGroup, AdviceProblem } from '../advisor/response.ts';
+import type { AdviceProblem, ProblemGroup } from '../advisor/response.ts';
 import { cardRarity, isStartingAbility } from '../domain/cards.ts';
 import { utilityLabel } from '../domain/utility.ts';
 
@@ -146,7 +146,8 @@ export function evidenceNotes(candidate: Candidate): string[] {
   return notes;
 }
 
-export const GROUP_LABELS: Readonly<Record<AdviceGroup, string>> = {
+export const GROUP_LABELS: Readonly<Record<ProblemGroup, string>> = {
+  path: 'Path',
   startingAbilities: 'Starting abilities',
   abilityCards: 'Ability cards',
   talentCards: 'Talent cards',

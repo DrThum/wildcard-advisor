@@ -11,6 +11,7 @@
  */
 
 import type { LlmProvider } from '../llm/provider.ts';
+import type { CatalogPath } from '../data/catalog-data.ts';
 import type { SuggestionFile } from '../data/suggestion-data.ts';
 import { retrieve, type CardIndex, type RetrievalResult } from '../retrieval/retrieve.ts';
 import { buildPrompt } from './prompt.ts';
@@ -47,6 +48,13 @@ export interface AdviseOptions {
   /** Candidates per family. Defaults to the retrieval module's own default. */
   readonly limit?: number;
   readonly suggestions?: SuggestionFile;
+  /**
+   * The five Paths, straight off the catalog. Passed rather than retrieved:
+   * there is nothing to narrow, and the same list has to reach the prompt and
+   * the validator or the validator would reject what the prompt offered.
+   * Omitted, and no Path is asked for or accepted.
+   */
+  readonly paths?: readonly CatalogPath[];
   readonly signal?: AbortSignal;
 }
 
@@ -85,9 +93,12 @@ export async function advise(
     );
   }
 
+  const paths = options.paths ?? [];
+
   const messages = buildPrompt({
     ...(options.idea !== undefined ? { idea: options.idea } : {}),
     retrieval,
+    paths,
   });
 
   const response = await provider.chat({
@@ -101,5 +112,5 @@ export async function advise(
     ...(options.signal ? { signal: options.signal } : {}),
   });
 
-  return { advice: parseAdvice(response.text, retrieval), retrieval, usage: response.usage };
+  return { advice: parseAdvice(response.text, retrieval, paths), retrieval, usage: response.usage };
 }

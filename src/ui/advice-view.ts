@@ -100,6 +100,9 @@ export function renderAdvice(result: AdviceResult): HTMLElement {
     renderGroup('startingAbilities', advice.startingAbilities, candidates),
     renderGroup('abilityCards', advice.abilityCards, candidates),
     renderGroup('talentCards', advice.talentCards, candidates),
+    // After the loadout, because it is advice about the loadout. Before the
+    // watchlist, because it is something the player does now.
+    advice.path ? renderPath(advice.path) : null,
     // After the loadout, always: the loadout is what the player acts on, and
     // the watchlist is what they read while levelling.
     advice.watchAbilities.length > 0
@@ -121,6 +124,34 @@ export function renderAdvice(result: AdviceResult): HTMLElement {
         ? `The level grants between 10 and 60 stay random; these picks are the part you control. ${usageText}.`
         : 'The level grants between 10 and 60 stay random; these picks are the part you control.',
     }),
+  ]);
+}
+
+/**
+ * The recommended Path.
+ *
+ * Its own section, and not a group: there are no slots to count, nothing was
+ * shortlisted, and the choice is not one the player has to live with. The note
+ * says so outright — a Path can be swapped at any time, mid-run, for nothing —
+ * because this is the one recommendation on the page that carries no cost if it
+ * turns out to be wrong, and a player who reads it as another irreversible
+ * prestige decision is being misinformed about the game.
+ */
+function renderPath(pick: NonNullable<AdviceResult['advice']['path']>): HTMLElement {
+  return h('section', { class: 'group path' }, [
+    h('h3', {}, [h('span', { text: 'Path' })]),
+    h('p', {
+      class: 'note',
+      text:
+        'The stat specialisation to run this build under. It costs none of your 16 picks, and ' +
+        'you can change it at any time, mid-run, for nothing — so this is where to start, not ' +
+        'something to get right.',
+    }),
+    h('div', { class: 'pick', 'data-spell': String(pick.path.spell) }, [
+      h('div', { class: 'pick-head' }, [h('span', { class: 'pick-name', text: pick.path.name })]),
+      pick.why ? h('p', { class: 'pick-why', text: pick.why }) : null,
+      h('p', { class: 'pick-desc', text: describe(pick.path.description, Infinity) }),
+    ]),
   ]);
 }
 

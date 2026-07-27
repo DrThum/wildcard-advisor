@@ -454,3 +454,97 @@ describe('parseAdvice and the watchlist', () => {
     expect(advice.problems).toEqual([]);
   });
 });
+
+const PATHS = [
+  {
+    spell: 84864,
+    name: 'Path of Strength',
+    description: 'Grants you bonus Strength.',
+    icon: null,
+  },
+  {
+    spell: 84866,
+    name: 'Path of Intelligence',
+    description: 'Grants you bonus Spell Power.',
+    icon: null,
+  },
+];
+
+describe('parseAdvice — the Path', () => {
+  it('resolves a Path from the five offered', () => {
+    const advice = parseAdvice(
+      reply({ path: { spell: 84866, name: 'Path of Intelligence', why: 'the loadout is Frost.' } }),
+      RETRIEVAL,
+      PATHS,
+    );
+    expect(advice.path?.path.name).toBe('Path of Intelligence');
+    expect(advice.path?.why).toBe('the loadout is Frost.');
+    expect(advice.problems).toEqual([]);
+  });
+
+  it('drops a Path that is not one of the five', () => {
+    // The closed set is the whole check: there is no shortlist to be off, so an
+    // unrecognised Path is invention exactly like an unrecognised card.
+    const advice = parseAdvice(
+      reply({ path: { spell: 12345, name: 'Path of Shadow', why: 'made up.' } }),
+      RETRIEVAL,
+      PATHS,
+    );
+    expect(advice.path).toBeNull();
+    expect(advice.problems).toContainEqual(
+      expect.objectContaining({ kind: 'unknown-spell', group: 'path' }),
+    );
+  });
+
+  it('drops a Path whose name disagrees with its id', () => {
+    const advice = parseAdvice(
+      reply({ path: { spell: 84864, name: 'Path of Intelligence', why: '' } }),
+      RETRIEVAL,
+      PATHS,
+    );
+    expect(advice.path).toBeNull();
+    expect(advice.problems).toContainEqual(
+      expect.objectContaining({ kind: 'name-mismatch', group: 'path' }),
+    );
+  });
+
+  it('accepts an exact name with no id, because five names cannot collide', () => {
+    const advice = parseAdvice(
+      reply({ path: { name: 'path of strength', why: 'melee.' } }),
+      RETRIEVAL,
+      PATHS,
+    );
+    expect(advice.path?.path.spell).toBe(84864);
+    expect(advice.problems).toEqual([]);
+  });
+
+  it('reports a reply that names no Path', () => {
+    // Unlike a short watchlist, silence here is a question left unanswered: the
+    // player runs a Path whether or not the model named one.
+    const advice = parseAdvice(reply(), RETRIEVAL, PATHS);
+    expect(advice.path).toBeNull();
+    expect(advice.problems).toContainEqual(
+      expect.objectContaining({ group: 'path', message: 'the model recommended no Path' }),
+    );
+  });
+
+  it('rejects a list of Paths, since exactly one is run', () => {
+    const advice = parseAdvice(
+      reply({ path: [{ spell: 84864, name: 'Path of Strength' }] }),
+      RETRIEVAL,
+      PATHS,
+    );
+    expect(advice.path).toBeNull();
+    expect(advice.problems).toContainEqual(
+      expect.objectContaining({ kind: 'malformed-pick', group: 'path' }),
+    );
+  });
+
+  it('asks for nothing when no Paths were offered', () => {
+    // The prompt and the validator have to agree: a prompt that offered no Path
+    // must not produce a rejection for the model not naming one.
+    const advice = parseAdvice(reply(), RETRIEVAL);
+    expect(advice.path).toBeNull();
+    expect(advice.problems).toEqual([]);
+  });
+});

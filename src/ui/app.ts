@@ -14,7 +14,7 @@
  * exists to prevent.
  */
 
-import { loadCatalog } from '../data/catalog-data.ts';
+import { loadCatalog, type CatalogPath } from '../data/catalog-data.ts';
 import { loadSuggestions, type SuggestionFile } from '../data/suggestion-data.ts';
 import { buildIndex, type CardIndex } from '../retrieval/retrieve.ts';
 import { NoCandidatesError, advise } from '../advisor/advise.ts';
@@ -48,6 +48,7 @@ export function mountApp(root: HTMLElement): void {
   const output = h('div', { class: 'output' });
 
   let index: CardIndex | null = null;
+  let paths: readonly CatalogPath[] = [];
   let suggestions: SuggestionFile | null = null;
   let required: RequiredPicker | null = null;
   let inFlight: AbortController | null = null;
@@ -102,6 +103,7 @@ export function mountApp(root: HTMLElement): void {
   void loadCatalog().then(
     (loaded) => {
       index = buildIndex(loaded);
+      paths = loaded.paths;
       required = createRequiredPicker(loaded.cards, () => {
         /* nothing to recompute: the query is read on submit */
       });
@@ -172,6 +174,7 @@ export function mountApp(root: HTMLElement): void {
     void advise(createProvider(config), currentIndex, {
       ...(idea ? { idea } : {}),
       required: requiredIds,
+      paths,
       ...(suggestions ? { suggestions } : {}),
       signal: controller.signal,
     })

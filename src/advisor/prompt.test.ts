@@ -109,6 +109,28 @@ describe('describeForPrompt', () => {
     expect(text).toBe('Deals damage. May interrupt the effect.');
   });
 
+  it('drops the client colour codes but keeps the words they highlight', () => {
+    // 568 cards carry these. Left in, they reach the player's screen literally.
+    expect(describeForPrompt('Grants bonus |cFFFFFFFFSpell Power|r and Intellect.')).toBe(
+      'Grants bonus Spell Power and Intellect.',
+    );
+  });
+
+  it('drops markers whose whole payload is a spell id', () => {
+    expect(describeForPrompt('@req:300036@ Increases your hit chance.')).toBe(
+      'Increases your hit chance.',
+    );
+    expect(describeForPrompt('Grants Strength. @s:986203:0@ @s:986202:0@')).toBe('Grants Strength.');
+  });
+
+  it('leaves a marker alone when its payload is prose, not an id', () => {
+    // `@wflocation:` carries a readable label. Stripping by marker name rather
+    // than by payload shape would delete text the player wants.
+    expect(describeForPrompt('Accumulate sweat. @wflocation:If it Troll Sweats')).toContain(
+      'If it Troll Sweats',
+    );
+  });
+
   it('truncates a wall of text', () => {
     const text = describeForPrompt('word '.repeat(200));
     expect(text.length).toBeLessThan(260);
@@ -404,5 +426,65 @@ describe('the prompt and the watchlist', () => {
   it('omits the section entirely when there are no utility candidates', () => {
     const text = userText(buildPrompt({ idea: 'frost', retrieval }));
     expect(text).not.toContain('Candidate UTILITY cards');
+  });
+});
+
+describe('buildPrompt — the Paths', () => {
+  const paths = [
+    {
+      spell: 84864,
+      name: 'Path of Strength',
+      description:
+        'Path of Strength focuses on dealing heavy hits and armor piercing attacks. ' +
+        '@ext:Grants you bonus Strength, and each point of Strength also increases your ' +
+        'Attack Power and Parry.:ext@',
+      icon: 'Spell_Holy_SealOfWrath',
+    },
+    {
+      spell: 129243,
+      name: 'Path of Duality',
+      description: 'Path of Duality is the hybrid path.',
+      icon: null,
+    },
+  ];
+
+  it('offers all of them, with ids, so the pick is checkable', () => {
+    const text = userText(buildPrompt({ idea: 'frost', retrieval, paths }));
+    expect(text).toContain('[84864] Path of Strength');
+    expect(text).toContain('[129243] Path of Duality');
+  });
+
+  it('keeps a Path description whole', () => {
+    // The stat grants are in the back half of the text, which is exactly where
+    // the per-candidate 240-character cut would land — and they are the reason
+    // to choose one Path over another.
+    const text = userText(buildPrompt({ idea: 'frost', retrieval, paths }));
+    expect(text).toContain('each point of Strength also increases your Attack Power and Parry.');
+  });
+
+  it('places the Paths after every card list, since the Path follows from the picks', () => {
+    const text = userText(buildPrompt({ idea: 'frost', retrieval, paths }));
+    expect(text.indexOf('The five PATHS')).toBeGreaterThan(text.indexOf('Candidate TALENT cards'));
+  });
+
+  it('says a Path is free to change, and never that it is a commitment', () => {
+    const system = buildPrompt({ idea: 'frost', retrieval, paths })[0]!.content;
+    expect(system).toMatch(/switch Path at any\s+time/);
+    expect(system).toMatch(/switching costs nothing/i);
+    expect(system).toContain('Never write it as locked in');
+  });
+
+  it('says a Path costs none of the sixteen picks', () => {
+    const system = buildPrompt({ idea: 'frost', retrieval, paths })[0]!.content;
+    expect(system).toContain('A Path is not a card');
+  });
+
+  it('asks for no Path at all when none were supplied', () => {
+    // The prompt and the validator have to agree about whether a Path was on
+    // offer, or the validator reports a rejection for an unasked question.
+    const messages = buildPrompt({ idea: 'frost', retrieval });
+    expect(messages[0]!.content).not.toContain('PATH');
+    expect(messages[0]!.content).not.toContain('"path"');
+    expect(userText(messages)).not.toContain('PATHS');
   });
 });

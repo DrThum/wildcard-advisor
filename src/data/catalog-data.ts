@@ -47,11 +47,29 @@ export interface CatalogCard {
   readonly tags: readonly string[];
 }
 
+/**
+ * One of the five Paths: the stat specialisation a character runs under.
+ *
+ * Deliberately not a `CatalogCard`, because it is not a card. A Path is never
+ * slotted, never granted by a level, never owned, and has no family, grade or
+ * rarity — it lives outside the 16 picks entirely. It is also the only choice
+ * in the mode the player can **change at any time, mid-run, at no cost and
+ * under no constraint** (confirmed with the player), which is why advice about
+ * one is a starting point to try rather than a commitment to get right.
+ */
+export interface CatalogPath {
+  readonly spell: number;
+  readonly name: string;
+  readonly description: string;
+  readonly icon: string | null;
+}
+
 export interface CatalogFile {
   readonly capturedAt: string;
   readonly sourceModifiedAt: string;
   readonly counts: Readonly<Record<string, number>>;
   readonly cards: readonly CatalogCard[];
+  readonly paths: readonly CatalogPath[];
 }
 
 const CATALOG_URL = new URL('../../data/catalog.json', import.meta.url).href;
@@ -73,6 +91,12 @@ export function loadCatalog(): Promise<CatalogFile> {
     const data = (await res.json()) as CatalogFile;
     if (!Array.isArray(data.cards) || data.cards.length === 0) {
       throw new Error('catalog loaded but contains no cards; the build produced a bad artifact');
+    }
+    // Same reasoning as the cards, one step weaker: an empty Path list would not
+    // let the advisor invent anything, it would just silently stop advising on
+    // Paths at all. Loud is still better than a feature that quietly vanishes.
+    if (!Array.isArray(data.paths) || data.paths.length === 0) {
+      throw new Error('catalog loaded but contains no Paths; the build produced a bad artifact');
     }
     return data;
   });

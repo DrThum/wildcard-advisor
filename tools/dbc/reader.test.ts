@@ -130,3 +130,27 @@ describe('DbcTable', () => {
     expect(() => table.getUint(0, 2)).toThrow(RangeError);
   });
 });
+
+describe('fieldCountFromRecordSize', () => {
+  // Ascension's CharacterAdvancement.dbc declares 179 fields against a 692-byte
+  // record. The records really are uniform 4-byte fields; only the header's
+  // count is wrong, and believing it drifts every offset after the first row.
+  it('takes the field count from recordSize when the header disagrees', () => {
+    const buf = buildDbc({ records: [[1, 2, 3]], strings: [] });
+    new DataView(buf).setUint32(8, 99, true); // a header count that is a lie
+
+    expect(() => parseDbc(buf)).toThrow(DbcFormatError);
+
+    const table = parseDbc(buf, { fieldCountFromRecordSize: true });
+    expect(table.fieldCount).toBe(3);
+    expect(table.getInt(0, 2)).toBe(3);
+  });
+
+  it('still refuses a record size that is not a multiple of 4', () => {
+    // The override disbelieves the header's count, not the premise that fields
+    // are 4 bytes wide. A table that really packs narrower columns is still
+    // unreadable here, and must fail rather than compute plausible nonsense.
+    const buf = buildDbc({ records: [[1, 2, 3]], strings: [], recordSizeOverride: 10 });
+    expect(() => parseDbc(buf, { fieldCountFromRecordSize: true })).toThrow(DbcFormatError);
+  });
+});

@@ -424,6 +424,89 @@ sample makes distinct-value counts meaningless on a 40,855-row table.
 
 `SkillLine.dbc` (872 x 56) names them at field 3.
 
+## Paths — `CharacterAdvancement.dbc`, and they are not cards
+
+Derived 2026-07-27 after a player report that the advisor ignores Paths. All
+five exist in the client, as **spells**, and are **not in the card pool** —
+`SkillCard.dbc` has no record for any of them, which is why `data/catalog.json`
+contains none of them and why searching the catalog for "Path of" finds only
+"Path of Frost" (the Death Knight water-walking buff, unrelated).
+
+| Path                 | Spell id | Icon                              |
+| -------------------- | -------: | --------------------------------- |
+| Path of Strength     |   84,864 | `Spell_Holy_SealOfWrath`          |
+| Path of Agility      |   84,865 | `Ability_Rogue_Sprint`            |
+| Path of Intelligence |   84,866 | `Spell_Holy_ArcaneIntellect`      |
+| Path of Healing      |   84,867 | `Spell_Holy_SealOfWisdom`         |
+| Path of Duality      |  129,243 | `Ability_DualWieldSpecialization` |
+
+Name, description and tooltip read off `Spell.dbc` at the confirmed offsets. The
+descriptions carry Ascension's own `@ext:...:ext@` and `@s:<spell>:0@` markup,
+which the existing description cleaner does not know about.
+
+The four stat Paths are contiguous at rows 633-636; Duality sits at row 4931,
+consistent with it being added in a later patch.
+
+### The marker that isolates them
+
+`CharacterAdvancement.dbc` field 1 is an advancement **type**: `Talent` (6,127
+rows), empty (3,645), `TalentAbility` (399), and `None` — **exactly 5 rows, and
+they are exactly the five Paths**. Field 5 is the spell id, field 47 the name,
+field 64 the icon. So a Path extractor does not have to match on the string
+"Path of": the closed set falls out of the type column, which will survive a
+rename and will pick up a sixth Path if a season adds one.
+
+Verified the other way too: field 29 == 1 also selects precisely those five
+rows, and no other field/value pair that constant-across-the-Paths matches fewer
+than 40 rows table-wide.
+
+### This table breaks the reader, and the header is wrong
+
+`parseDbc()` rejects `CharacterAdvancement.dbc`:
+
+```
+recordSize 692 != fieldCount 179 * 4; this table does not use uniform 4-byte fields
+```
+
+The record size is 692 = **173** x 4, so the records _are_ uniform 4-byte
+fields — the header's field count of 179 is simply wrong. Reading at 173 fields
+per record makes every row line up: the name lands at field 47 for all 10,176
+records, the layout strings (`TOP`, `TEAL`, `SpendSquare`) land in the same
+columns throughout, and the spell ids at field 5 are all valid `Spell.dbc` ids.
+Reading at 179 would drift by 24 bytes per record and produce garbage after the
+first row.
+
+The reader's guard is still the right default — it is what catches a genuinely
+non-uniform table — but this file needs `recordSize / 4` as the field count with
+the header's count ignored. Do not relax the guard globally; make it an explicit
+per-table override, because "trust recordSize" would silently accept a table
+that really does pack sub-4-byte columns.
+
+One consequence for probing: small ints in this table (1, 27) are valid string
+block offsets, so `getString()` returns plausible-looking fragments (`"bility"`
+from the middle of `"Ability"`) for fields that are not strings at all. Treat a
+string read here as evidence only when the offset lands on a string _start_.
+
+### How a Path is chosen
+
+Confirmed with the player 2026-07-27: the character runs **exactly one** Path,
+and it can be **changed at any time, including mid-run, at no cost and under no
+constraint**. It is not a prestige pick, not a level grant, and costs none of
+the 16 slots.
+
+That makes it the only recommendation the advisor produces that is free to get
+wrong, which is a fact about the *wording* as much as the mechanic — see the
+`prompt.ts` and `advice-view.ts` notes. Both the prompt and the UI have to say
+switching is free, or a player reads it as another irreversible prestige
+decision.
+
+### What is not yet established
+
+- Whether a Path constrains or interacts with the card pool at all, beyond the
+  stat effects in its tooltip.
+- The referenced sub-spells (`986202`, `986203`, `92839`, `129245`...) that carry
+  the actual stat coefficients have not been read.
+
 ## Not yet derived
 
 - Ascension-only tables with no stock counterpart, so no published layout exists

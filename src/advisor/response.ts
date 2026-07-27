@@ -54,9 +54,17 @@
  * guaranteed by a slot is not a lucky roll. Anything already in the loadout --
  * including a build-defining card the validator pinned there -- is dropped from
  * the watchlist as a duplicate.
+ *
+ * ## And the Path, which needs no shortlist
+ *
+ * Five exist and all five are always offered, so the closed set *is* the check.
+ * A Path that does not resolve to one of them is dropped exactly like an
+ * invented card, and never replaced by a default -- picking a Path from a
+ * loadout is the judgement the model was asked for, and the app has no second
+ * opinion to fall back on.
  */
 
-import type { CatalogCard } from '../data/catalog-data.ts';
+import type { CatalogCard, CatalogPath } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import {
   ABILITY_CARD_PICKS,
@@ -90,13 +98,34 @@ export type AdviceProblemKind =
 
 export interface AdviceProblem {
   readonly kind: AdviceProblemKind;
-  /** Which group the problem was found in, for the UI to place it. */
-  readonly group: AdviceGroup;
+  /** Where the problem was found, for the UI to place it. */
+  readonly group: ProblemGroup;
   readonly message: string;
 }
 
 export type AdviceGroup =
   'startingAbilities' | 'abilityCards' | 'talentCards' | 'watchAbilities' | 'watchTalents';
+
+/**
+ * The Path is not one of the pick groups — it has no slots, no shortlist and no
+ * ordering — but it can still be got wrong, and a rejection has to say where it
+ * came from. So problems are keyed one wider than picks are.
+ */
+export type ProblemGroup = AdviceGroup | 'path';
+
+/**
+ * The stat specialisation recommended for this loadout.
+ *
+ * Null when the model named none, or named one that is not among the five. It
+ * is never filled in from a default: guessing a Path from a loadout is exactly
+ * the judgement the model was asked for, and the app has no second opinion —
+ * the theme vocabulary distinguishes physical from Frost but has nothing that
+ * separates Strength from Agility, which is where the choice is actually made.
+ */
+export interface PathPick {
+  readonly path: CatalogPath;
+  readonly why: string;
+}
 
 export interface Advice {
   readonly summary: string;
@@ -110,6 +139,11 @@ export interface Advice {
    */
   readonly watchAbilities: readonly AdvicePick[];
   readonly watchTalents: readonly AdvicePick[];
+  /**
+   * The Path to run, or null. Free to change at any time, so the UI must
+   * present it as somewhere to start rather than as a decision to get right.
+   */
+  readonly path: PathPick | null;
   readonly caveats: string;
   /** Everything rejected or short. Empty means the reply was clean. */
   readonly problems: readonly AdviceProblem[];
@@ -379,6 +413,71 @@ function pinRequired(
 }
 
 /**
+ * Resolves the recommended Path against the five that exist.
+ *
+ * The same closed-set rule as everywhere else, and it needs no shortlist: all
+ * five are always offered, so anything else is invention. A Path that does not
+ * resolve is dropped rather than corrected — there is no nearest match worth
+ * guessing at when the whole list was five lines long.
+ *
+ * Silence is reported too. Unlike a short watchlist, which is judgement, the
+ * player runs a Path whether or not the model named one, so a missing Path is a
+ * question left unanswered rather than a restrained answer.
+ */
+function resolvePath(
+  raw: unknown,
+  paths: readonly CatalogPath[],
+  problems: AdviceProblem[],
+): PathPick | null {
+  if (paths.length === 0) return null;
+
+  if (!isRecord(raw)) {
+    problems.push({
+      kind: Array.isArray(raw) ? 'malformed-pick' : 'wrong-count',
+      group: 'path',
+      message: Array.isArray(raw)
+        ? 'the model returned a list of Paths; exactly one was asked for, so none was used'
+        : 'the model recommended no Path',
+    });
+    return null;
+  }
+
+  const spell = typeof raw.spell === 'number' ? raw.spell : Number(raw.spell);
+  const name = asString(raw.name);
+
+  const path = Number.isInteger(spell)
+    ? paths.find((p) => p.spell === spell)
+    : // An id-less reply is still usable when the name is exact: there are five
+      // Paths and their names do not collide, so a name identifies one on its
+      // own. That is not true of cards, which is why only this group allows it.
+      paths.find((p) => sameName(p.name, name));
+
+  if (!path) {
+    problems.push({
+      kind: 'unknown-spell',
+      group: 'path',
+      message: `${name ? `"${name}"` : `spell ${String(spell)}`} is not one of the five Paths; dropped`,
+    });
+    return null;
+  }
+
+  if (name && !sameName(name, path.name)) {
+    problems.push({
+      kind: 'name-mismatch',
+      group: 'path',
+      message: `spell ${String(spell)} is "${path.name}", but the model called it "${name}"; dropped`,
+    });
+    return null;
+  }
+
+  return { path, why: asString(raw.why) };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
  * Parses and validates a reply against the shortlist it was generated from.
  *
  * The shortlist is passed in rather than the catalog: the model was told to pick
@@ -386,7 +485,11 @@ function pinRequired(
  * is still a rejected pick. Widening the check to the whole catalog would let a
  * model that ignored the list get away with it.
  */
-export function parseAdvice(text: string, retrieval: RetrievalResult): Advice {
+export function parseAdvice(
+  text: string,
+  retrieval: RetrievalResult,
+  paths: readonly CatalogPath[] = [],
+): Advice {
   const payload = extractJson(text);
   if (typeof payload !== 'object' || payload === null) {
     throw new AdviceFormatError('the model replied with JSON that is not an object');
@@ -503,6 +606,11 @@ export function parseAdvice(text: string, retrieval: RetrievalResult): Advice {
   // Rebuilt from the final loadout rather than amended, so that a card pinning
   // *displaced* stops counting as taken: it is no longer guaranteed by a slot,
   // so it is a legitimate thing to hope the dice hand over.
+  // After the loadout, because the Path is advice *about* the loadout and the
+  // model was asked for it in that order; before the watchlist only so the
+  // problem list reads in the same order as the page.
+  const path = resolvePath(body['path'], paths, problems);
+
   claimed.clear();
   final.forEach((picks, i) => {
     for (const pick of picks) claimed.set(pick.card.spell, groups[i]!.group);
@@ -559,6 +667,7 @@ export function parseAdvice(text: string, retrieval: RetrievalResult): Advice {
     // game rule, so a shorter list is judgement rather than a failure.
     watchAbilities,
     watchTalents,
+    path,
     caveats: asString(body['caveats']),
     problems,
   };

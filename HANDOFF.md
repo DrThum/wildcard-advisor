@@ -12,13 +12,19 @@ the two competing catalog models are reconciled.
 
 **Retrieval, the prompt layer and the UI are done too.** A player can type an
 idea, name cards they hold, configure a provider, and get a rendered loadout with
-its evidence, plus a watchlist of grants worth rolling. 287 tests passing, clean
-`typecheck`, `lint` and `build`. What has _not_ happened is a call against a live
-model.
+its evidence, a watchlist of grants worth rolling, and a recommended Path. 312
+tests passing, clean `typecheck`, `lint` and `build`. What has _not_ happened is
+a call against a live model.
 
 `data/catalog.json` holds **all 3,092 slottable cards** — every one with a name,
 a full description, family/grade/rarity, and Ascension's own semantic tags. 1.6 MB
 raw, 230 kB gzipped, emitted as a hashed build asset rather than bundled into JS.
+
+It also holds the **five Paths** (added 2026-07-27, after a player reported the
+advisor ignored them), in `catalog.paths` and deliberately not in `cards`. A Path
+is a stat specialisation, not a card, and it is the one choice in the mode that
+can be changed at any time for nothing — the model picks one from the five and
+`parseAdvice()` rejects anything else. See CLAUDE.md and docs/dbc-findings.md.
 
 ### What exists
 

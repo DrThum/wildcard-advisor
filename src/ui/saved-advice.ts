@@ -101,6 +101,11 @@ export function decodeAdvice(value: unknown): AdviceResult | null {
     if (!candidates.every(isCandidate)) return null;
   }
 
+  // Absent is accepted, not rejected: a copy stored before Paths existed is
+  // still a perfectly good loadout, and the renderer already treats a missing
+  // Path as "none was recommended". Present-but-broken is a different matter.
+  if (advice.path != null && !isPathPick(advice.path)) return null;
+
   if (!Array.isArray(retrieval.terms)) return null;
   if (!isRecord(retrieval.theme) || !Array.isArray(retrieval.theme.themes)) return null;
   if (usage !== null && !isRecord(usage)) return null;
@@ -120,6 +125,17 @@ function isCard(value: unknown): boolean {
     typeof value.description === 'string' &&
     Array.isArray(value.families) &&
     Array.isArray(value.tags)
+  );
+}
+
+function isPathPick(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isRecord(value.path) &&
+    typeof value.path.spell === 'number' &&
+    typeof value.path.name === 'string' &&
+    typeof value.path.description === 'string' &&
+    typeof value.why === 'string'
   );
 }
 

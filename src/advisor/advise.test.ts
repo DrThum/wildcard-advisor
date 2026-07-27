@@ -29,6 +29,7 @@ const CATALOG: CatalogFile = {
   capturedAt: '2026-07-26T00:00:00.000Z',
   sourceModifiedAt: '2026-07-25T00:00:00.000Z',
   counts: {},
+  paths: [],
   cards: [
     card({
       spell: 1,

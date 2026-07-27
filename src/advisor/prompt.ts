@@ -57,6 +57,22 @@
  * a coherent build reasoned *around* them rather than about enforcement. The
  * enforcement is structural, because a prompt cannot guarantee anything.
  *
+ * ## The Path is a different kind of recommendation again
+ *
+ * Five Paths exist (see `data/catalog-data.ts`), the character runs under
+ * exactly one, and the player can swap it whenever they like, mid-run, for
+ * nothing — confirmed with the player. So it is neither a slot nor a die roll:
+ * it is the one recommendation here that costs nothing to get wrong, and the
+ * prompt says so, because a model told to choose a specialisation will
+ * otherwise write it up as a commitment and invite the player to agonise over a
+ * decision they can undo in a second.
+ *
+ * It is asked for *after* the sixteen picks, in the schema and in the ordering,
+ * because it follows from them: the Path that suits a build is a fact about the
+ * cards already chosen, and a model that names it first is choosing a build to
+ * fit a Path instead. The whole list of five goes in every prompt — it is five
+ * lines, so there is nothing for retrieval to narrow.
+ *
  * ## Ids, not names, and both
  *
  * Picks are made by spell id: names are not unique in `Spell.dbc` (up to nine
@@ -67,6 +83,7 @@
  */
 
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
+import type { CatalogPath } from '../data/catalog-data.ts';
 import type { ChatMessage } from '../llm/provider.ts';
 import { SLOTS, STARTING_ABILITY_LEVEL, cardRarity } from '../domain/cards.ts';
 import { themeLabel } from '../domain/themes.ts';
@@ -116,6 +133,12 @@ export interface AdviceRequest {
    * never offered.
    */
   readonly retrieval: RetrievalResult;
+  /**
+   * The five Paths, whole. Not retrieved and not ranked — there are five, the
+   * player runs one, and which one suits follows from the loadout rather than
+   * from the request. Omitted, and the prompt asks for no Path at all.
+   */
+  readonly paths?: readonly CatalogPath[];
 }
 
 /** The build-defining cards, in the group each one has to be picked into. */
@@ -146,11 +169,26 @@ function requiredByGroup(retrieval: RetrievalResult): {
  * Conditional blocks go entirely: only one branch is ever true, and the prompt
  * has no way to know which. `@ext:...:ext@` is the extended-tooltip marker --
  * the prose inside is real and kept, the markers are not.
+ *
+ * `limit` defaults to the per-candidate budget. It is raised only for the five
+ * Paths, where the whole text is the choice and there is no crowding to guard
+ * against.
  */
-export function describeForPrompt(description: string): string {
+export function describeForPrompt(description: string, limit = DESCRIPTION_LIMIT): string {
   const cleaned = description
     .replace(/@ext:/g, ' ')
     .replace(/:ext@/g, ' ')
+    // The client's colour markup: `|cFFFFFFFFSpell Power|r` highlights a term.
+    // The words are real and stay; the codes are for a renderer we are not, and
+    // 568 cards carry them -- left in, they reach the player's screen literally.
+    .replace(/\|c[0-9a-fA-F]{8}/g, '')
+    .replace(/\|r/g, '')
+    // Markers whose whole payload is a spell id -- `@s:986203:0@` embeds another
+    // spell's tooltip, `@req:300036@` and `@unlockby:48525@` name a prerequisite.
+    // We cannot resolve any of them into prose, and an id is not a sentence.
+    // Deliberately keyed on a numeric payload, so a marker carrying real text
+    // (`@wflocation:If it Troll Sweats...`) is left alone.
+    .replace(/@[a-zA-Z]+:\d+(:\d+)*@/g, ' ')
     .replace(/\$\?[^[]*(\[[^\]]*\])+/g, ' ')
     .replace(/\$\{[^}]*\}/g, 'X')
     .replace(/\$<[^>]*>/g, 'X')
@@ -159,9 +197,7 @@ export function describeForPrompt(description: string): string {
     .replace(/\bX(\s+X)+\b/g, 'X')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned.length > DESCRIPTION_LIMIT
-    ? `${cleaned.slice(0, DESCRIPTION_LIMIT).trimEnd()}…`
-    : cleaned;
+  return cleaned.length > limit ? `${cleaned.slice(0, limit).trimEnd()}…` : cleaned;
 }
 
 /**
@@ -236,7 +272,7 @@ function renderCandidates(candidates: readonly Candidate[], showTags = true): st
  * around a grant the player cannot control, or upgrading "players pick these
  * together" into "these synergise".
  */
-function systemPrompt(): string {
+function systemPrompt(withPath: boolean): string {
   return [
     'You advise players of Ascension Wildcard Mode, a seasonal mode on the Ascension',
     'private World of Warcraft server. You recommend a prestige loadout.',
@@ -254,6 +290,14 @@ function systemPrompt(): string {
     `  ${String(ABILITY_CARD_PICKS)} ability cards and ${String(TALENT_CARD_PICKS)} talent cards.`,
     '- Ability slots and talent slots are separate; a talent can never fill an',
     '  ability slot or the reverse.',
+    ...(withPath
+      ? [
+          '- The character also runs under exactly one PATH, a stat specialisation.',
+          '  A Path is not a card: it is never slotted, never granted, never owned,',
+          '  and it costs none of the 16 picks. The player can switch Path at any',
+          '  time, including mid-run, for nothing and with no restriction.',
+        ]
+      : []),
     `- A prestige restarts the character at level ${String(STARTING_ABILITY_LEVEL)}, so an ability can only be`,
     '  chosen outright if it is available there. The candidate lists below are',
     '  already split accordingly: starting abilities come from the STARTING list and',
@@ -312,6 +356,25 @@ function systemPrompt(): string {
     '  and not evidence that one buffs the other. Only claim an interaction when',
     '  both descriptions state it, exactly as with the co-pick note above.',
     '',
+    ...(withPath
+      ? [
+          'Also choose ONE PATH, from the five listed below and nowhere else.',
+          '- Choose it from the loadout you just picked, not from the request, and name',
+          '  the picks that drive it — "the loadout is all Strength-scaling melee" is a',
+          '  reason, "you asked for a warrior" is not.',
+          '- Read what each Path actually grants. They are stat specialisations: which',
+          '  one suits depends on the stats your picks scale with, and on whether the',
+          '  build deals damage or heals.',
+          '- Path of Duality is for a build that genuinely does both physical and magic',
+          '  damage, which its own text says. Do not choose it as a hedge because a',
+          '  loadout is hard to classify — a build that mostly does one of the two is',
+          '  better served by the Path for that one.',
+          '- Say plainly that switching costs nothing and can be done at any time, so',
+          '  this is a starting point to try rather than a decision to agonise over.',
+          '  Never write it as locked in, expensive, permanent, or chosen at prestige.',
+          '',
+        ]
+      : []),
     'Also produce a WATCHLIST: which random grants are worth having.',
     '- The player cannot choose, reroll or decline a level grant. Every one is a',
     '  die roll. So the watchlist is NOT a plan and must never be written as one:',
@@ -338,6 +401,9 @@ function systemPrompt(): string {
     '  "startingAbilities": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "abilityCards": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "talentCards": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
+    ...(withPath
+      ? ['  "path": {"spell": 123, "name": "Exact Name", "why": "..."},']
+      : []),
     '  "watchAbilities": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "watchTalents": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "caveats": "anything the player should know, or an empty string"',
@@ -345,6 +411,7 @@ function systemPrompt(): string {
     `startingAbilities holds ${String(STARTING_ABILITIES)} picks, abilityCards ${String(ABILITY_CARD_PICKS)},`,
     `talentCards ${String(TALENT_CARD_PICKS)}. The three lists are drawn from three separate`,
     'candidate lists and share no spell, so never repeat a pick across groups.',
+    ...(withPath ? ['path is a single object, not a list: one Path, chosen from the five.'] : []),
     `watchAbilities holds up to ${String(WATCH_ABILITIES)} and watchTalents up to`,
     `${String(WATCH_TALENTS)} — a cap, not a target. Fewer is fine; do not pad either list.`,
   ].join('\n');
@@ -427,6 +494,25 @@ function utilitySection(retrieval: RetrievalResult): string {
 }
 
 /**
+ * The five Paths, in full.
+ *
+ * No truncation and no `DESCRIPTION_LIMIT`: there are five of them, they are
+ * the entire choice, and the stat grants that decide which one suits are in the
+ * back half of the text where a 240-character cut would land. `describeForPrompt`
+ * still runs, because these carry the same `@ext:` markers and `$` templates as
+ * every other spell.
+ */
+function pathSection(paths: readonly CatalogPath[]): string {
+  return (
+    `The five PATHS. The character runs under exactly one, it costs none of the 16 picks,` +
+    ` and it can be changed at any time for nothing. Choose one:\n` +
+    paths
+      .map((p) => `- [${p.spell}] ${p.name} | ${describeForPrompt(p.description, Infinity)}`)
+      .join('\n')
+  );
+}
+
+/**
  * Builds the messages for one recommendation.
  *
  * Deterministic and side-effect free: no network, no storage, no key. The
@@ -488,8 +574,13 @@ export function buildPrompt(request: AdviceRequest): ChatMessage[] {
     sections.push(utilitySection(retrieval));
   }
 
+  // Last, after every card list: the Path follows from the loadout, so the
+  // model should read it having already seen everything it will pick from.
+  const paths = request.paths ?? [];
+  if (paths.length > 0) sections.push(pathSection(paths));
+
   return [
-    { role: 'system', content: systemPrompt() },
+    { role: 'system', content: systemPrompt(paths.length > 0) },
     { role: 'user', content: sections.join('\n\n') },
   ];
 }

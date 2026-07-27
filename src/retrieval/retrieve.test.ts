@@ -82,6 +82,7 @@ const catalog: CatalogFile = {
   capturedAt: '2026-07-26T00:00:00.000Z',
   sourceModifiedAt: '2026-07-25T00:00:00.000Z',
   counts: { cards: CARDS.length },
+  paths: [],
   cards: CARDS,
 };
 
@@ -265,6 +266,7 @@ describe('retrieve and card rarity', () => {
     capturedAt: '2026-07-26T00:00:00.000Z',
     sourceModifiedAt: '2026-07-25T00:00:00.000Z',
     counts: { cards: rarityCards.length },
+    paths: [],
     cards: rarityCards,
   });
 

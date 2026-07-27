@@ -135,3 +135,34 @@ describe('the committed catalog', () => {
     expect(matches[0]!.families).toContain(family);
   });
 });
+
+describe('the committed Paths', () => {
+  const catalog: CatalogFile = JSON.parse(readFileSync('data/catalog.json', 'utf8'));
+
+  it('carries all five, by name', () => {
+    // Named explicitly because the player named them. The extractor selects by
+    // advancement type rather than by name, so this is the check that the type
+    // marker still means what it meant when it was derived.
+    expect(catalog.paths.map((p) => p.name).sort()).toEqual([
+      'Path of Agility',
+      'Path of Duality',
+      'Path of Healing',
+      'Path of Intelligence',
+      'Path of Strength',
+    ]);
+  });
+
+  it('keeps them out of the card pool', () => {
+    // A Path is never slotted, granted or owned. In `cards` it would enter
+    // retrieval's index and become recommendable as a card, which is a build
+    // the game cannot produce.
+    const cardIds = new Set(catalog.cards.map((c) => c.spell));
+    for (const path of catalog.paths) expect(cardIds.has(path.spell)).toBe(false);
+  });
+
+  it('gives every Path text to justify a recommendation from', () => {
+    for (const path of catalog.paths) {
+      expect(path.description.length).toBeGreaterThan(40);
+    }
+  });
+});

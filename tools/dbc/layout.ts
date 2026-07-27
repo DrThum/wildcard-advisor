@@ -72,6 +72,36 @@ export const SKILL_LINE = {
 } as const;
 
 /**
+ * CharacterAdvancement.dbc (patch-M) — where the five Paths live.
+ *
+ * Read with `fieldCountFromRecordSize`: this table's header claims 179 fields
+ * against a 692-byte record (= 173), and 173 is the count that lines every row
+ * up. See `DbcOptions` and docs/dbc-findings.md.
+ *
+ * Field 1 is the advancement type: `Talent` (6,127 rows), empty (3,645),
+ * `TalentAbility` (399), and `None` — which selects **exactly the five Paths**
+ * and nothing else. That is the marker a Path extractor keys on, rather than
+ * matching the string "Path of": the type column survives a rename and picks up
+ * a sixth Path if a season adds one, whereas a name match does neither.
+ *
+ * Beware `getString()` here. Small ints in this table (1, 27) are valid string
+ * block offsets, so a non-string field reads back as a plausible fragment
+ * (`"bility"` from the middle of `"Ability"`). Check `isStringStart()` before
+ * believing a string read from a field you have not confirmed.
+ */
+export const CHARACTER_ADVANCEMENT = {
+  fieldCount: 173,
+  /** `Talent` / `TalentAbility` / empty / `None`. `None` means Path. */
+  type: 1,
+  spell: 5,
+  name: 47,
+  icon: 64,
+} as const;
+
+/** The `type` value carried by the Paths, and by nothing else in the table. */
+export const ADVANCEMENT_TYPE_PATH = 'None';
+
+/**
  * SpellTags.dbc (patch-S) — Ascension's own semantic index over spells.
  *
  * Field 0 is a row id (unique across all 488,662 records), so the join key is

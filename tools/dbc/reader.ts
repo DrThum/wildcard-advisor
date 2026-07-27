@@ -26,6 +26,24 @@ export interface DbcHeader {
 
 export class DbcFormatError extends Error {}
 
+export interface DbcOptions {
+  /**
+   * Take the field count from `recordSize / 4` and ignore the header's own.
+   *
+   * Off by default, and it must stay a per-table opt-in. The agreement between
+   * the two numbers is the check that catches a table which really does pack
+   * sub-4-byte columns, where every computed offset would otherwise be silently
+   * wrong -- so this is a statement about one known-bad file, not a relaxation.
+   *
+   * The known-bad file is Ascension's `CharacterAdvancement.dbc`, whose header
+   * claims 179 fields against a 692-byte record (= 173). Reading it at 173
+   * lines every row up: the name lands at field 47 for all 10,176 records and
+   * the spell ids at field 5 are all valid `Spell.dbc` ids. Reading it at 179
+   * drifts 24 bytes per record and produces garbage after the first.
+   */
+  readonly fieldCountFromRecordSize?: boolean;
+}
+
 export class DbcTable {
   readonly header: DbcHeader;
   readonly #view: DataView;
@@ -33,7 +51,7 @@ export class DbcTable {
   readonly #stringsOffset: number;
   readonly #bytes: Uint8Array;
 
-  constructor(buffer: ArrayBuffer) {
+  constructor(buffer: ArrayBuffer, options: DbcOptions = {}) {
     if (buffer.byteLength < HEADER_SIZE) {
       throw new DbcFormatError(`file too small to be a DBC (${buffer.byteLength} bytes)`);
     }
@@ -46,22 +64,35 @@ export class DbcTable {
       );
     }
 
-    const header: DbcHeader = {
-      recordCount: view.getUint32(4, true),
-      fieldCount: view.getUint32(8, true),
-      recordSize: view.getUint32(12, true),
-      stringBlockSize: view.getUint32(16, true),
-    };
+    const recordSize = view.getUint32(12, true);
+    const declaredFields = view.getUint32(8, true);
 
     // A record is a flat array of 4-byte fields, so these must agree. When they
     // don't, the file is either corrupt or not the layout we think it is, and
     // every offset computed below would be silently wrong.
-    if (header.recordSize !== header.fieldCount * FIELD_SIZE) {
+    //
+    // The override trusts recordSize instead, which still requires the records
+    // to be uniform 4-byte fields -- it only disbelieves the header's count.
+    if (options.fieldCountFromRecordSize) {
+      if (recordSize === 0 || recordSize % FIELD_SIZE !== 0) {
+        throw new DbcFormatError(
+          `recordSize ${recordSize} is not a positive multiple of 4, so it cannot ` +
+            `stand in for the field count`,
+        );
+      }
+    } else if (recordSize !== declaredFields * FIELD_SIZE) {
       throw new DbcFormatError(
-        `recordSize ${header.recordSize} != fieldCount ${header.fieldCount} * 4; ` +
+        `recordSize ${recordSize} != fieldCount ${declaredFields} * 4; ` +
           `this table does not use uniform 4-byte fields`,
       );
     }
+
+    const header: DbcHeader = {
+      recordCount: view.getUint32(4, true),
+      fieldCount: options.fieldCountFromRecordSize ? recordSize / FIELD_SIZE : declaredFields,
+      recordSize,
+      stringBlockSize: view.getUint32(16, true),
+    };
 
     const recordsOffset = HEADER_SIZE;
     const stringsOffset = recordsOffset + header.recordCount * header.recordSize;
@@ -156,6 +187,6 @@ export class DbcTable {
   }
 }
 
-export function parseDbc(buffer: ArrayBuffer): DbcTable {
-  return new DbcTable(buffer);
+export function parseDbc(buffer: ArrayBuffer, options: DbcOptions = {}): DbcTable {
+  return new DbcTable(buffer, options);
 }
