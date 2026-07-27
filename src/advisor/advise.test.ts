@@ -17,6 +17,10 @@ function card(partial: Partial<CatalogCard> & { spell: number; name: string }): 
     requiredLevel: null,
     quality: null,
     tags: [],
+    requiresForms: [],
+    grantsForm: null,
+    requiresEquip: null,
+    sharesModifiersWith: null,
     ...partial,
   };
 }

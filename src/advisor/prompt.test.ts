@@ -17,6 +17,10 @@ function card(partial: Partial<CatalogCard> & { spell: number; name: string }): 
     requiredLevel: null,
     quality: null,
     tags: [],
+    requiresForms: [],
+    grantsForm: null,
+    requiresEquip: null,
+    sharesModifiersWith: null,
     ...partial,
   };
 }
@@ -486,5 +490,52 @@ describe('buildPrompt — the Paths', () => {
     expect(messages[0]!.content).not.toContain('PATH');
     expect(messages[0]!.content).not.toContain('"path"');
     expect(userText(messages)).not.toContain('PATHS');
+  });
+});
+
+describe('buildPrompt — prerequisites and variants', () => {
+  const shred = card({
+    spell: 5221,
+    name: 'Shred',
+    description: 'Shred the target.',
+    requiresForms: ['Cat Form'],
+  });
+  const catForm = card({ spell: 768, name: 'Cat Form', grantsForm: 'Cat Form' });
+  const thrust = card({
+    spell: 274269,
+    name: 'Thrust',
+    description: 'An instant strike.',
+    requiresEquip: { itemClass: 'weapon', subclasses: ['Polearms'], twoHandedOnly: true },
+    sharesModifiersWith: 'Sinister Strike',
+  });
+
+  const gated: RetrievalResult = {
+    ...retrieval,
+    abilities: [shred, catForm, thrust].map((c) => candidate({ card: c })),
+  };
+
+  it('marks a form requirement on the candidate line', () => {
+    const text = userText(buildPrompt({ idea: 'feral', retrieval: gated }));
+    expect(text).toContain('[5221] Shred | REQUIRES Cat Form');
+    expect(text).toContain('[768] Cat Form | grants Cat Form');
+  });
+
+  it('marks a weapon requirement, and says when it rules out dual wielding', () => {
+    const text = userText(buildPrompt({ idea: 'feral', retrieval: gated }));
+    expect(text).toContain('REQUIRES Polearms (two-handed, so no dual wielding)');
+  });
+
+  it('names the parent a variant shares its modifiers with', () => {
+    const text = userText(buildPrompt({ idea: 'feral', retrieval: gated }));
+    expect(text).toContain('variant of Sinister Strike');
+  });
+
+  it('states all three as hard rules rather than preferences', () => {
+    const system = buildPrompt({ idea: 'feral', retrieval: gated })[0]!.content;
+    expect(system).toContain('Prerequisites');
+    // The form rule has to say what to do about it, not just that it exists.
+    expect(system).toMatch(/must ALSO contain a card that grants the form/);
+    expect(system).toMatch(/AT MOST ONE card from such a family/);
+    expect(system).toMatch(/dual wields/);
   });
 });

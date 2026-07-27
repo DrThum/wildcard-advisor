@@ -21,6 +21,10 @@ function card(overrides: Partial<CatalogCard> = {}): CatalogCard {
     requiredLevel: 1,
     quality: null,
     tags: [],
+    requiresForms: [],
+    grantsForm: null,
+    requiresEquip: null,
+    sharesModifiersWith: null,
     ...overrides,
   };
 }

@@ -34,6 +34,10 @@ function card(overrides: Partial<CatalogCard> = {}): CatalogCard {
     requiredLevel: null,
     quality: null,
     tags: [],
+    requiresForms: [],
+    grantsForm: null,
+    requiresEquip: null,
+    sharesModifiersWith: null,
     ...overrides,
   };
 }
@@ -203,10 +207,10 @@ describe('problemHeadline', () => {
 
   it('counts dropped picks, singular and plural', () => {
     expect(problemHeadline([problem('unknown-spell')])).toBe(
-      '1 pick from the model was dropped: it did not resolve to a card on the shortlist.',
+      '1 pick from the model was dropped: it did not resolve to a usable card on the shortlist.',
     );
     expect(problemHeadline([problem('unknown-spell'), problem('name-mismatch')])).toBe(
-      '2 picks from the model were dropped: they did not resolve to a card on the shortlist.',
+      '2 picks from the model were dropped: they did not resolve to a usable card on the shortlist.',
     );
   });
 
@@ -300,5 +304,28 @@ describe('the watchlist in the view model', () => {
     };
     expect(candidatesById(retrieval).get(30)?.utilities).toEqual(['resource']);
     expect(candidatesById(retrieval).get(31)?.utilities).toEqual(['accuracy']);
+  });
+});
+
+describe('problemHeadline — prerequisite and redundancy drops', () => {
+  const problem = (kind: AdviceProblem['kind']): AdviceProblem => ({
+    kind,
+    group: 'abilityCards',
+    message: 'x',
+  });
+
+  it('says the picks were unusable rather than unresolvable', () => {
+    // These resolved to real cards on the shortlist. They were dropped because
+    // the client's own data says they could not be used, which is a different
+    // thing to tell the player.
+    expect(problemHeadline([problem('unmet-form'), problem('redundant-variant')])).toBe(
+      '2 picks from the model were dropped: they could not be used in this loadout.',
+    );
+  });
+
+  it('falls back to the general wording when the drops are mixed', () => {
+    expect(problemHeadline([problem('unmet-form'), problem('unknown-spell')])).toContain(
+      'did not resolve to a usable card',
+    );
   });
 });

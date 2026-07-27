@@ -218,6 +218,21 @@ function renderCandidate(candidate: Candidate, showTags = true): string {
 
   const parts = [`[${card.spell}] ${card.name}`];
   if (candidate.required) parts.push('BUILD-DEFINING — must be picked');
+  // Prerequisites lead the rest of the line because they are the only facts here
+  // that can make a pick *wrong* rather than merely suboptimal. Everything below
+  // -- rarity, theme, covers, co-picks -- ranks candidates that all work.
+  if (card.requiresForms.length > 0) {
+    parts.push(`REQUIRES ${card.requiresForms.join(' or ')}`);
+  }
+  if (card.grantsForm) parts.push(`grants ${card.grantsForm}`);
+  if (card.requiresEquip) {
+    const { itemClass, subclasses, twoHandedOnly } = card.requiresEquip;
+    const what = subclasses.length > 0 ? subclasses.join(' or ') : `any ${itemClass}`;
+    parts.push(`REQUIRES ${what}${twoHandedOnly ? ' (two-handed, so no dual wielding)' : ''}`);
+  }
+  // Named with the parent rather than as a bare "variant", so the model can see
+  // at a glance that two lines on the same list are the same spell twice.
+  if (card.sharesModifiersWith) parts.push(`variant of ${card.sharesModifiersWith}`);
   const rarity = cardRarity(card);
   // Acquisition scarcity, and labelled as such. Written next to the name because
   // the model has to weigh it against every other line on the card, but written
@@ -315,6 +330,21 @@ function systemPrompt(withPath: boolean): string {
     '  Never pick a card that fits the request worse because it is rarer, and never',
     '  justify a pick by rarity alone. Do not compare rarity across the normal and',
     '  golden slots — those are separate collections and the comparison is meaningless.',
+    '',
+    'Prerequisites, which are hard rules and not preferences:',
+    '- A card marked REQUIRES <form> cannot be used at all outside that form. If you',
+    '  pick one, the loadout must ALSO contain a card that grants the form — look for',
+    '  "grants <form>" on the candidate lists — or the pick will be rejected. Picking',
+    '  Aethershred without Cat Form gives the player a card they can never cast.',
+    '- A card marked REQUIRES <weapon> needs that weapon equipped. Do not mix cards',
+    '  that demand weapons the player cannot wield at once, and if the request names a',
+    '  weapon style, respect it: a card marked two-handed cannot be used by a build',
+    '  that dual wields, however well it otherwise fits.',
+    '- A card marked "variant of X" is the same spell as X, reskinned to a different',
+    '  damage school or renamed. Pick AT MOST ONE card from such a family — including',
+    '  X itself. A second one adds no scaling the first did not already provide, and',
+    '  spends a slot for nothing. Choose the member whose damage school matches the',
+    '  build; if none does, choose the one that fits the request best.',
     '',
     'How you must answer:',
     '- Pick ONLY from the candidate lists below. Every pick must copy a spell id and',

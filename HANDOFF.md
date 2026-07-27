@@ -1,6 +1,6 @@
 # HANDOFF
 
-State of Wildcard Advisor as of **2026-07-26**, written to start a fresh
+State of Wildcard Advisor as of **2026-07-27**, written to start a fresh
 conversation. Read `CLAUDE.md` first for the project's rules and constraints,
 then `docs/dbc-findings.md` for how the game data was derived.
 
@@ -12,7 +12,7 @@ the two competing catalog models are reconciled.
 
 **Retrieval, the prompt layer and the UI are done too.** A player can type an
 idea, name cards they hold, configure a provider, and get a rendered loadout with
-its evidence, a watchlist of grants worth rolling, and a recommended Path. 312
+its evidence, a watchlist of grants worth rolling, and a recommended Path. 388
 tests passing, clean `typecheck`, `lint` and `build`. What has _not_ happened is
 a call against a live model.
 
@@ -26,13 +26,32 @@ is a stat specialisation, not a card, and it is the one choice in the mode that
 can be changed at any time for nothing — the model picks one from the five and
 `parseAdvice()` rejects anything else. See CLAUDE.md and docs/dbc-findings.md.
 
+**Card prerequisites and variant families landed 2026-07-27**, after the player
+reported four related failures: abilities recommended without their requirements
+(Aethershred with no Cat Form), a Polearm ability offered to a dual-wield build,
+two equivalent spells picked together (Aimed Shot and Arcane Bullet), and two
+school reskins of one spell (Storm Maul and Dusk Maul). All four were **missing
+catalog data, not a weak selector** — the requirements were sitting unextracted in
+`Spell.dbc` and the redundancy in Ascension's own `@ext` tooltip marker. Cards now
+carry `requiresForms`, `grantsForm`, `requiresEquip` and `sharesModifiersWith`;
+`src/domain/requirements.ts` owns the rules; retrieval, the prompt and
+`parseAdvice()` all enforce them. See CLAUDE.md for the rules and
+docs/dbc-findings.md for the derivation.
+
+A fifth report — that the advisor mixes abilities requiring different Paths — is
+**not addressed and was explicitly deferred by the player**. Exactly one card in
+the catalog names a Path in its text, so whatever makes an ability path-locked is
+not in the extracted data, and it is not yet established whether it is a hard
+lock or a scaling preference. That question has to be answered before anything is
+built on it.
+
 ### What exists
 
 | Path                          | What it is                                                            |
 | ----------------------------- | --------------------------------------------------------------------- |
 | `tools/dbc/reader.ts`         | WDBC (3.3.5a) reader. Tested, including failure modes.                |
 | `tools/dbc/probe.ts`          | Infers field types from data. `pnpm dbc:probe <file.dbc>`.            |
-| `tools/dbc/layout.ts`         | Verified field offsets for all six tables the catalog joins.          |
+| `tools/dbc/layout.ts`         | Verified field offsets for all eight tables the catalog joins.          |
 | `tools/build-catalog.ts`      | **The extractor.** `pnpm catalog:build`.                              |
 | `data/catalog.json`           | **The committed catalog. The only data the site reads.**              |
 | `src/data/catalog-data.ts`    | Typed loader + `abilityCards` / `talentCards`.                        |
@@ -47,6 +66,7 @@ can be changed at any time for nothing — the model picks one from the five and
 | `src/domain/catalog.ts`       | 44 class labels, grant schedule, `buildTotals()`.                     |
 | `src/domain/utility.ts`       | The utility-need vocabulary. `cardUtilities()` / `utilityEvidence()`. |
 | `src/domain/cards.ts`         | Skill card families/grades/rarities, slot limits, loadout checks.     |
+| `src/domain/requirements.ts`  | Form/equipment prerequisites and variant families. The hard rules.    |
 | `src/llm/`                    | Provider-agnostic chat interface + OpenAI-compatible adapter.         |
 | `src/ui/app.ts`               | **The page.** Loads data, builds the index, runs a query.             |
 | `src/ui/view-model.ts`        | The UI's pure half: labels, search, evidence phrasing. Tested.        |
@@ -86,17 +106,23 @@ data layer.
 ## What the catalog contains
 
 Per card: `spell`, `name`, `rank`, `description`, `families[]`, `grades[]`,
-`rarities[]`, `class`, `tab`, `classSource`, `requiredLevel`, `quality`, `tags[]`.
+`rarities[]`, `class`, `tab`, `classSource`, `requiredLevel`, `quality`, `tags[]`,
+`requiresForms[]`, `grantsForm`, `requiresEquip`, `sharesModifiersWith`.
 
-Joined from six sources:
+Joined from eight sources:
 
-| Source                                   | Contributes                |
-| ---------------------------------------- | -------------------------- |
-| `SkillCard.dbc`                          | the pool, family, rarity   |
-| `Spell.dbc`                              | name, rank, description    |
-| `CharacterAdvancementData.json`          | class, tab, level, quality |
-| `SkillLineAbility.dbc` + `SkillLine.dbc` | fallback class             |
-| `SpellTags.dbc` + `SpellTagTypes.dbc`    | tags                       |
+| Source                                   | Contributes                 |
+| ---------------------------------------- | --------------------------- |
+| `SkillCard.dbc`                          | the pool, family, rarity    |
+| `Spell.dbc`                              | name, rank, description, prerequisites |
+| `CharacterAdvancementData.json`          | class, tab, level, quality  |
+| `SkillLineAbility.dbc` + `SkillLine.dbc` | fallback class              |
+| `SpellTags.dbc` + `SpellTagTypes.dbc`    | tags                        |
+| `SpellShapeshiftForm.dbc`                | form names                  |
+| `ItemSubClass.dbc`                       | weapon names, handedness    |
+
+157 cards are form-gated, 21 grant a form, 373 are equipment-gated, and 386 sit
+in a variant family (145 families have more than one member).
 
 ### Class is flavour, not a constraint — confirmed by the player
 

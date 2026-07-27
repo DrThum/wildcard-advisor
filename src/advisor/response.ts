@@ -65,6 +65,7 @@
  */
 
 import type { CatalogCard, CatalogPath } from '../data/catalog-data.ts';
+import { formsGranted, variantFamily } from '../domain/requirements.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
 import {
   ABILITY_CARD_PICKS,
@@ -94,7 +95,9 @@ export type AdviceProblemKind =
   | 'wrong-count'
   | 'malformed-pick'
   | 'pinned-required'
-  | 'over-subscribed';
+  | 'over-subscribed'
+  | 'redundant-variant'
+  | 'unmet-form';
 
 export interface AdviceProblem {
   readonly kind: AdviceProblemKind;
@@ -413,6 +416,89 @@ function pinRequired(
 }
 
 /**
+ * Drops picks the client's own data says cannot work, across the whole loadout.
+ *
+ * Runs after pinning and across all three groups at once, because both rules are
+ * properties of the loadout rather than of a slot: Aethershred is satisfied by a
+ * Cat Form sitting in any group, and Storm Maul is made redundant by a Maul
+ * wherever it landed. Priority order is starting abilities, then ability cards,
+ * then talents -- the same order the player reads them in, so the survivor of a
+ * redundant pair is the one presented first.
+ *
+ * A pinned card is never the one dropped. It came from the player, who is
+ * entitled to build around a card the model would have deprioritised; the
+ * model's pick yields to it. That does mean a form requirement can go unmet when
+ * the player pins a gated card and nothing grants the form, which is reported
+ * rather than repaired -- inventing the missing form card is exactly the
+ * invention this module exists to prevent.
+ */
+function enforceConstraints(
+  groups: readonly AdvicePick[][],
+  labels: readonly AdviceGroup[],
+  problems: AdviceProblem[],
+): AdvicePick[][] {
+  const groupOf = new Map<AdvicePick, AdviceGroup>();
+  groups.forEach((picks, i) => {
+    for (const pick of picks) groupOf.set(pick, labels[i]!);
+  });
+  const all = groups.flat();
+  const dropped = new Set<AdvicePick>();
+
+  // Redundancy first: a card superseded by another is gone before it can be
+  // credited with granting a form nothing else provides.
+  const seen = new Map<string, AdvicePick>();
+  for (const pick of all) {
+    const family = variantFamily(pick.card);
+    const existing = seen.get(family);
+    if (!existing) {
+      seen.set(family, pick);
+      continue;
+    }
+    // The later pick loses unless it is pinned, in which case the earlier
+    // unpinned one does. Two pinned cards in one family are both the player's,
+    // so neither is dropped and the clash is only reported.
+    const loser = pick.pinned ? (existing.pinned ? null : existing) : pick;
+    const winner = loser === existing ? pick : existing;
+    if (loser === null) {
+      problems.push({
+        kind: 'redundant-variant',
+        group: groupOf.get(pick)!,
+        message:
+          `${pick.card.name} and ${existing.card.name} share modifiers, so one of them adds ` +
+          `nothing; both were marked build-defining, so both were kept`,
+      });
+      continue;
+    }
+    dropped.add(loser);
+    if (loser === existing) seen.set(family, pick);
+    problems.push({
+      kind: 'redundant-variant',
+      group: groupOf.get(loser)!,
+      message:
+        `${loser.card.name} shares ${winner.card.name}'s modifiers, so it adds no scaling the ` +
+        `loadout does not already have; dropped in favour of ${winner.card.name}`,
+    });
+  }
+
+  const available = formsGranted(all.filter((p) => !dropped.has(p)).map((p) => p.card));
+  for (const pick of all) {
+    if (dropped.has(pick) || pick.pinned) continue;
+    const required = pick.card.requiresForms;
+    if (required.length === 0 || required.some((f) => available.has(f))) continue;
+    dropped.add(pick);
+    problems.push({
+      kind: 'unmet-form',
+      group: groupOf.get(pick)!,
+      message:
+        `${pick.card.name} cannot be used outside ${required.join(' or ')}, and nothing in ` +
+        `this loadout grants it; dropped`,
+    });
+  }
+
+  return groups.map((picks) => picks.filter((p) => !dropped.has(p)));
+}
+
+/**
  * Resolves the recommended Path against the five that exist.
  *
  * The same closed-set rule as everywhere else, and it needs no shortlist: all
@@ -581,22 +667,33 @@ export function parseAdvice(
     { group: 'talentCards', picks: talentCards, pool: retrieval.talents, limit: TALENT_CARD_PICKS },
   ] as const;
 
-  const final = groups.map(({ group, picks, pool, limit }) => {
-    const pinned = pinRequired(
-      picks,
-      pool.filter((c) => c.required),
-      group,
-      limit,
-      problems,
-    );
-    if (pinned.length < limit) {
+  // Pin, then enforce the loadout-wide constraints, then count. The order is
+  // load-bearing in both places: pinning can add a card that supersedes one the
+  // model picked, and the constraint pass can drop picks, so a count taken any
+  // earlier would report a group as full that is about to lose a card.
+  const final = enforceConstraints(
+    groups.map(({ group, picks, pool, limit }) =>
+      pinRequired(
+        picks,
+        pool.filter((c) => c.required),
+        group,
+        limit,
+        problems,
+      ),
+    ),
+    groups.map((g) => g.group),
+    problems,
+  );
+
+  final.forEach((picks, i) => {
+    const { group, limit } = groups[i]!;
+    if (picks.length < limit) {
       problems.push({
         kind: 'wrong-count',
         group,
-        message: `${String(pinned.length)} valid pick(s) for ${String(limit)} slot(s)`,
+        message: `${String(picks.length)} valid pick(s) for ${String(limit)} slot(s)`,
       });
     }
-    return pinned;
   });
 
   // Pinning can add a card the model never picked, so the watchlist has to be

@@ -16,6 +16,10 @@ function card(partial: Partial<CatalogCard> & { spell: number; name: string }): 
     requiredLevel: null,
     quality: null,
     tags: [],
+    requiresForms: [],
+    grantsForm: null,
+    requiresEquip: null,
+    sharesModifiersWith: null,
     ...partial,
   };
 }
@@ -517,5 +521,89 @@ describe('utility candidates', () => {
     // letting it into inference would drown the signal it complements.
     const themed = retrieve(utilityIndex, { idea: 'frost' });
     expect(themed.theme.themes).toEqual(['frost']);
+  });
+});
+
+/**
+ * Prerequisites and variant families change *which* cards reach the prompt, so
+ * they belong here rather than only in the validator: a shortlist that shows a
+ * gated card without its unlock cannot express a valid answer at all.
+ */
+describe('prerequisites and variant families', () => {
+  const FERAL: CatalogCard[] = [
+    card({
+      spell: 201,
+      name: 'Cat Form',
+      description: 'Shapeshift into cat form, increasing melee attack power.',
+      grantsForm: 'Cat Form',
+    }),
+    card({
+      spell: 202,
+      name: 'Shred',
+      description: 'Shred the target, causing bleed damage from behind.',
+      requiresForms: ['Cat Form'],
+    }),
+    card({
+      spell: 203,
+      name: 'Aethershred',
+      description: 'Shred the target, causing bleed damage as Spellstrike damage.',
+      requiresForms: ['Cat Form'],
+      sharesModifiersWith: 'Shred',
+    }),
+    card({
+      spell: 204,
+      name: 'Lightshred',
+      description: 'Shred the target, causing bleed damage as Holystrike damage.',
+      requiresForms: ['Cat Form'],
+      sharesModifiersWith: 'Shred',
+    }),
+    card({
+      spell: 205,
+      name: 'Rake',
+      description: 'Rake the target, causing bleed damage over time.',
+      requiresForms: ['Cat Form'],
+    }),
+    ...Array.from({ length: 12 }, (_, i) =>
+      card({
+        spell: 300 + i,
+        name: `Filler ${String(i)}`,
+        description: 'An unrelated spell about nothing in particular.',
+      }),
+    ),
+  ];
+  const feralIndex = buildIndex({
+    capturedAt: '',
+    sourceModifiedAt: '',
+    counts: {},
+    paths: [],
+    cards: FERAL,
+  });
+
+  it('keeps one member of a variant family, freeing the shortlist for other cards', () => {
+    const result = retrieve(feralIndex, { idea: 'shred bleed damage', limit: 5 });
+    const shredFamily = result.abilities.filter((c) =>
+      ['Shred', 'Aethershred', 'Lightshred'].includes(c.card.name),
+    );
+    expect(shredFamily).toHaveLength(1);
+  });
+
+  it('never collapses away a build-defining card', () => {
+    // The player named Lightshred, so it survives even though Shred outranks it
+    // and claims the family.
+    const result = retrieve(feralIndex, { idea: 'shred bleed damage', required: [204], limit: 5 });
+    expect(result.abilities.map((c) => c.card.name)).toContain('Lightshred');
+  });
+
+  it('offers the form-granting card whenever a gated card is shortlisted', () => {
+    // "Cat Form" matches none of these words. Without this the model is handed
+    // cards it cannot legally pick together and no way to fix it.
+    const result = retrieve(feralIndex, { idea: 'shred bleed damage', limit: 3 });
+    const names = [...result.abilities, ...result.startingAbilities].map((c) => c.card.name);
+    expect(names).toContain('Cat Form');
+  });
+
+  it('does not add a form granter when nothing needs one', () => {
+    const result = retrieve(feralIndex, { idea: 'unrelated nothing particular', limit: 5 });
+    expect(result.abilities.map((c) => c.card.name)).not.toContain('Cat Form');
   });
 });

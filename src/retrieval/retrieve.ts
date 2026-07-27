@@ -46,6 +46,7 @@ import type { CatalogCard, CatalogFile } from '../data/catalog-data.ts';
 import { coPickBoost, type SuggestionFile } from '../data/suggestion-data.ts';
 import { cardScarcity, isStartingAbility } from '../domain/cards.ts';
 import { cardThemes, type ThemeId } from '../domain/themes.ts';
+import { variantFamily } from '../domain/requirements.ts';
 import { cardUtilities, type UtilityId } from '../domain/utility.ts';
 import { deriveBuildTheme, themeFit, type BuildTheme } from './theme.ts';
 import { tokenize } from './text.ts';
@@ -400,6 +401,8 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
   const talents: Scored[] = [];
   const utilityAbilities: Scored[] = [];
   const utilityTalents: Scored[] = [];
+  /** Every form-granting card, whether or not the query matched it. */
+  const formGranters: Scored[] = [];
 
   for (const doc of index.docs) {
     const card = doc.card;
@@ -425,6 +428,11 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
       else utilityTalents.push(entry);
     }
 
+    // Collected before the text filter below for the same reason as the utility
+    // pool: whether the loadout needs Cat Form is decided by the cards that get
+    // shortlisted, not by whether the player typed the words "cat form".
+    if (card.grantsForm) formGranters.push(entry);
+
     // With an idea to go on, the text decides membership and the prior only
     // reorders: a card the query never matched must not ride in on co-picks.
     // Without one, the prior is all there is, so it selects. A build-defining
@@ -446,6 +454,8 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
     abilities: rank(abilities, limit, theme),
     talents: rank(talents, limit, theme),
   };
+
+  addFormGranters(ranked, formGranters, theme);
 
   // No build, no watchlist. An empty shortlist means the query said nothing the
   // catalog recognised, and a page of general-purpose utility cards would be an
@@ -596,16 +606,89 @@ function toCandidate(s: Scored, top: number, theme: BuildTheme): Candidate {
   };
 }
 
+/**
+ * Keeps one card per variant family, the highest-ranked.
+ *
+ * Applied after the sort so the survivor is chosen by the ranking that already
+ * ran: for a frost request the frost member leads on theme and the shadow reskin
+ * is the one that goes. Choosing here rather than leaving it to the model is
+ * what makes the saving real — the Lava Lash family alone has nine members, and
+ * a shortlist spending nine lines on one spell is nine cards the model never
+ * sees.
+ *
+ * A build-defining card is never removed and still claims its family, so a
+ * player who names one gets that member and not a sibling. Two build-defining
+ * cards from one family both survive: the player asked for both, and retrieval
+ * is not the layer that argues with them.
+ */
+function collapseVariants(ranked: readonly Candidate[]): Candidate[] {
+  const seen = new Set<string>();
+  return ranked.filter((c) => {
+    const family = variantFamily(c.card);
+    const duplicate = seen.has(family);
+    seen.add(family);
+    return c.required || !duplicate;
+  });
+}
+
 function rank(scored: readonly Scored[], limit: number, theme: BuildTheme): Candidate[] {
   const top = scored.reduce((max, s) => Math.max(max, s.text), 0);
   const requiredCount = scored.filter((s) => s.required).length;
 
-  const ranked = scored
-    .map((s) => toCandidate(s, top, theme))
-    .sort((a, b) => Number(b.required) - Number(a.required) || priors(b) - priors(a));
+  const ranked = collapseVariants(
+    scored
+      .map((s) => toCandidate(s, top, theme))
+      .sort((a, b) => Number(b.required) - Number(a.required) || priors(b) - priors(a)),
+  );
 
   const size = Math.max(limit, requiredCount);
   return applyThemeQuota(ranked, size).slice(0, size);
+}
+
+/**
+ * Adds the cards that unlock the form-gated cards already shortlisted.
+ *
+ * Without this the gate is unsatisfiable rather than merely unsatisfied: a
+ * request for a feral build retrieves Shred and Rake on text, Cat Form matches
+ * none of the query's words, and the model is handed cards it cannot legally
+ * pick together with no way to fix it. The validator would then drop every one
+ * of them and the player would get an empty loadout for a perfectly good idea.
+ *
+ * These bypass `limit` for the same reason build-defining cards do — a handful
+ * of extra lines is cheaper than a shortlist that cannot express a valid answer
+ * — and only forms nothing already grants are added.
+ */
+function addFormGranters(
+  ranked: {
+    startingAbilities: Candidate[];
+    abilities: Candidate[];
+    talents: Candidate[];
+  },
+  granters: readonly Scored[],
+  theme: BuildTheme,
+): void {
+  const shortlisted = [...ranked.startingAbilities, ...ranked.abilities, ...ranked.talents];
+  const needed = new Set(shortlisted.flatMap((c) => c.card.requiresForms));
+  if (needed.size === 0) return;
+  for (const c of shortlisted) if (c.card.grantsForm) needed.delete(c.card.grantsForm);
+  if (needed.size === 0) return;
+
+  const top = granters.reduce((max, s) => Math.max(max, s.text), 0);
+  const available = granters
+    .map((s) => toCandidate(s, top, theme))
+    .sort((a, b) => priors(b) - priors(a));
+  const already = new Set(shortlisted.map((c) => c.card.spell));
+
+  for (const form of needed) {
+    const granter = available.find(
+      (c) => c.card.grantsForm === form && !already.has(c.card.spell),
+    );
+    if (!granter) continue; // Dire Bear Form has no granting card in the pool.
+    already.add(granter.card.spell);
+    if (!granter.card.families.includes('DEFAULT')) ranked.talents.push(granter);
+    else if (isStartingAbility(granter.card)) ranked.startingAbilities.push(granter);
+    else ranked.abilities.push(granter);
+  }
 }
 
 /**

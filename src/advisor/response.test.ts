@@ -25,6 +25,10 @@ function card(
     requiredLevel: kind === 'starting' ? 1 : null,
     quality: null,
     tags: [],
+    requiresForms: [],
+    grantsForm: null,
+    requiresEquip: null,
+    sharesModifiersWith: null,
   };
 }
 
@@ -546,5 +550,100 @@ describe('parseAdvice — the Path', () => {
     const advice = parseAdvice(reply(), RETRIEVAL);
     expect(advice.path).toBeNull();
     expect(advice.problems).toEqual([]);
+  });
+});
+
+/**
+ * The two rules that can make a pick *wrong* rather than merely suboptimal, and
+ * the only ones in this module derived from the client's own data rather than
+ * from the mode's slot rules.
+ */
+describe('prerequisites and redundancy', () => {
+  const catForm = { ...card(20, 'Cat Form'), grantsForm: 'Cat Form' };
+  const shred = { ...card(21, 'Shred'), requiresForms: ['Cat Form'] };
+  const rake = { ...card(22, 'Rake'), requiresForms: ['Cat Form'] };
+  const maul = { ...card(23, 'Maul'), sharesModifiersWith: 'Storm Maul' };
+  const stormMaul = card(24, 'Storm Maul');
+
+  const FERAL: RetrievalResult = {
+    ...RETRIEVAL,
+    abilities: [catForm, shred, rake, maul, stormMaul, ...ABILITIES].map((c) => candidate(c)),
+  };
+
+  const feralReply = (abilityCards: { spell: number; name: string; why: string }[]) =>
+    reply({ abilityCards });
+
+  it('drops a form-gated card when nothing in the loadout grants the form', () => {
+    const advice = parseAdvice(
+      feralReply([pick(21, 'Shred'), pick(11, 'Cone of Cold')]),
+      FERAL,
+    );
+    expect(advice.abilityCards.map((p) => p.card.name)).toEqual(['Cone of Cold']);
+    expect(advice.problems).toContainEqual(
+      expect.objectContaining({ kind: 'unmet-form', group: 'abilityCards' }),
+    );
+  });
+
+  it('keeps it when the loadout also slots the granting card', () => {
+    const advice = parseAdvice(
+      feralReply([pick(20, 'Cat Form'), pick(21, 'Shred'), pick(22, 'Rake')]),
+      FERAL,
+    );
+    expect(advice.abilityCards.map((p) => p.card.name)).toEqual(['Cat Form', 'Shred', 'Rake']);
+    expect(advice.problems.filter((p) => p.kind === 'unmet-form')).toEqual([]);
+  });
+
+  it('satisfies the gate from another group, since a form is a loadout-wide fact', () => {
+    const starting = { ...card(25, 'Cat Form', 'starting'), grantsForm: 'Cat Form' };
+    const retrieval: RetrievalResult = {
+      ...FERAL,
+      startingAbilities: [starting, ...STARTING].map((c) => candidate(c)),
+    };
+    const advice = parseAdvice(
+      reply({
+        startingAbilities: [pick(25, 'Cat Form')],
+        abilityCards: [pick(21, 'Shred')],
+      }),
+      retrieval,
+    );
+    expect(advice.abilityCards.map((p) => p.card.name)).toEqual(['Shred']);
+  });
+
+  it('drops the later of two cards that share modifiers', () => {
+    const advice = parseAdvice(
+      feralReply([pick(24, 'Storm Maul'), pick(23, 'Maul'), pick(11, 'Cone of Cold')]),
+      FERAL,
+    );
+    expect(advice.abilityCards.map((p) => p.card.name)).toEqual(['Storm Maul', 'Cone of Cold']);
+    expect(advice.problems).toContainEqual(
+      expect.objectContaining({ kind: 'redundant-variant', group: 'abilityCards' }),
+    );
+  });
+
+  it('never drops a build-defining card for a model pick', () => {
+    // The player decided the build is about Maul; the model's Storm Maul yields.
+    const mark = (cs: readonly Candidate[]) =>
+      cs.map((c) => (c.card.spell === 23 ? candidate(c.card, true) : c));
+    const advice = parseAdvice(
+      feralReply([pick(24, 'Storm Maul'), pick(11, 'Cone of Cold')]),
+      { ...FERAL, abilities: mark(FERAL.abilities) },
+    );
+    const names = advice.abilityCards.map((p) => p.card.name);
+    expect(names).toContain('Maul');
+    expect(names).not.toContain('Storm Maul');
+  });
+
+  it('reports the short count after the drops, not before', () => {
+    // A count taken before the constraint pass would call the group full while
+    // it was about to lose a card.
+    const advice = parseAdvice(feralReply([pick(21, 'Shred')]), FERAL);
+    expect(advice.abilityCards).toHaveLength(0);
+    expect(advice.problems).toContainEqual(
+      expect.objectContaining({
+        kind: 'wrong-count',
+        group: 'abilityCards',
+        message: '0 valid pick(s) for 6 slot(s)',
+      }),
+    );
   });
 });

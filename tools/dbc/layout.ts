@@ -29,7 +29,140 @@ export const SPELL = {
   rank: 153,
   description: 170,
   tooltip: 187,
+
+  /**
+   * Shapeshift form mask, as a uint64 split across two fields.
+   *
+   * Derived by looking for a column where the Cat Form abilities agree, the Bear
+   * Form abilities agree differently, and unrelated casters agree with neither:
+   * field 12 gives Shred/Rake/Rip = 0x1 and Maul/Enrage/Demoralizing Roar =
+   * 0x90. Decoding bit *n* as form *n+1* against `SpellShapeshiftForm.dbc` then
+   * names those 1 (Cat), and 5 + 8 (Bear + Dire Bear), and reads every other
+   * mask in the pool sensibly too — Revenge and Shield Slam as Defensive Stance,
+   * Garrote and Ambush as Stealth, Starfire and Hurricane as Moonkin Form.
+   *
+   * The high half matters: Ascension's `Tree of Wrath` is form 48, which lands
+   * in field 13 and is the only value that column takes.
+   */
+  stances: 12,
+  stancesHigh: 13,
+
+  /**
+   * Forms the spell may *not* be used in, same uint64 split.
+   *
+   * Confirmed on cases that are unambiguous from the game's own text: the rogue
+   * openers exclude the druid forms (0x9f = Cat, Tree, Travel, Aquatic, Bear,
+   * Dire Bear) and the healing spells exclude Shadowform and Moonkin Form
+   * (0x48000000). Not currently extracted — a card the player cannot use *in a
+   * form they are not in* restricts nothing — but recorded so the next reader
+   * does not re-derive it.
+   */
+  stancesExclude: 14,
+  stancesExcludeHigh: 15,
+
+  /**
+   * Attribute mask whose bit 19 flips the meaning of `stances`.
+   *
+   * This is the field that makes the stance mask usable. Without it the mask is
+   * ambiguous: Shred lists Cat Form because it is unusable outside it, but
+   * Fireball lists Metamorphosis and Holy Light lists Spirit of Redemption, and
+   * neither of those is a requirement — they are forms the spell is *also*
+   * allowed in, which is the opposite claim.
+   *
+   * Bit 19 separates the two groups perfectly. It is clear on every spell whose
+   * mask is a genuine requirement (Shred, Rake, Rip, Maul, Enrage, Revenge,
+   * Shield Slam, Garrote, Ambush, Cheap Shot) and set on every spell whose mask
+   * is a permission (Fireball, Renew, Holy Light, Power Word: Shield, Starfire,
+   * Hurricane, Rejuvenation, Corruption). Read the mask as a requirement only
+   * when this bit is clear; `STANCES_ARE_PERMISSIVE` is that bit.
+   */
+  attributesEx2: 6,
+
+  /**
+   * Equipped-item gate: item class, then a mask of subclasses within it.
+   *
+   * `equippedItemClass` takes exactly three values across the card pool: -1 (no
+   * requirement, 2,719 cards), 2 (a weapon, 348) and 4 (armor, 25 — all of them
+   * shields). The subclass mask decodes against `ItemSubClass.dbc` and lands on
+   * the nose every time: Thrust = 0x40 = Polearms, Backstab and Mutilate =
+   * 0x8000 = Daggers, Aimed Shot = 0x4000c = Bows + Guns + Crossbows, Shield
+   * Bash = class 4 bit 6 = Shields. A zero mask means any subclass of the class.
+   */
+  equippedItemClass: 68,
+  equippedItemSubClassMask: 69,
+
+  /**
+   * Per-effect aura type and its parameter, for the three spell effects.
+   *
+   * Only used to find which card grants which shapeshift form, which cannot be
+   * done by name: Ascension leaves form 1's name blank in
+   * `SpellShapeshiftForm.dbc`, and form 1 is Cat Form — the single most
+   * load-bearing entry in the table. Reading it off the effects instead is exact:
+   * every known form-granting card carries aura `SHAPESHIFT_AURA` with its own
+   * form id in the matching misc value (Cat Form -> 1, Bear Form -> 5, Moonkin
+   * Form -> 31, Travel Form -> 3, Aquatic Form -> 4, Ghost Wolf -> 16,
+   * Shadowform -> 28).
+   */
+  effectAura: [95, 96, 97],
+  effectMiscValue: [110, 111, 112],
 } as const;
+
+/** `SPELL.attributesEx2` bit 19: the stance mask permits rather than requires. */
+export const STANCES_ARE_PERMISSIVE = 1 << 19;
+
+/** `SPELL.effectAura` value that puts the character into a shapeshift form. */
+export const SHAPESHIFT_AURA = 36;
+
+/**
+ * SpellShapeshiftForm.dbc (patch-S) — names the 61 forms the stance mask indexes.
+ *
+ * Field 0 is the form id (1..63, with gaps) and field 2 its name. Beware field
+ * 0: the mask indexes forms from 1, so bit *n* is form *n+1*.
+ *
+ * Form 1's name is the empty string in Ascension's copy. Do not read that as a
+ * missing form — it is Cat Form, established through the granting card's
+ * shapeshift effect rather than through this table.
+ */
+export const SPELL_SHAPESHIFT_FORM = {
+  fieldCount: 35,
+  id: 0,
+  name: 2,
+} as const;
+
+/**
+ * ItemSubClass.dbc (patch-M) — names the bits of `equippedItemSubClassMask`.
+ *
+ * Keyed by (class, subclass): field 0 is the item class, field 1 the subclass,
+ * field 27 the display name (`One-Handed Axes`). Field 10 carries a shorter
+ * name and is the fallback; a weapon subclass with neither is not something the
+ * extractor should invent a label for.
+ */
+export const ITEM_SUB_CLASS = {
+  fieldCount: 44,
+  itemClass: 0,
+  subClass: 1,
+  shortName: 10,
+  name: 27,
+  /**
+   * Handedness. Value 2 partitions the weapon subclasses exactly into the
+   * two-handers — Two-Handed Axes/Maces/Swords/Exotics, Polearms, Staves,
+   * Spears, Fishing Poles — and nothing else. Everything the player can hold in
+   * one hand, plus the ranged subclasses, takes 0 or 1.
+   *
+   * Ranged sitting on the not-two-handed side is correct rather than a
+   * near-miss: a bow occupies the ranged slot, so it never competes with a
+   * second one-hander. That is what makes this column the right test for
+   * whether a card rules out dual wielding.
+   */
+  handedness: 9,
+} as const;
+
+/** `ITEM_SUB_CLASS.handedness` value that marks a subclass two-handed. */
+export const TWO_HANDED = 2;
+
+/** The two `equippedItemClass` values the card pool actually uses. */
+export const ITEM_CLASS_WEAPON = 2;
+export const ITEM_CLASS_ARMOR = 4;
 
 /**
  * SkillCard.dbc (patch-M) — the player-facing card pool, 3,092 distinct spells.

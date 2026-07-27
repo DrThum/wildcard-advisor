@@ -68,6 +68,19 @@ Derived with `pnpm dbc:probe`, not from a wiki:
 | 170   | `Description` |
 | 187   | `ToolTip`     |
 
+Plus the prerequisite columns, derived later and separately (see
+[Prerequisites](#prerequisites--the-columns-that-make-a-pick-wrong)):
+
+| Field     | Meaning                                            |
+| --------- | -------------------------------------------------- |
+| 6         | `AttributesEx2`; bit 19 makes the stance mask permissive |
+| 12 / 13   | `Stances`, a uint64 shapeshift-form mask           |
+| 14 / 15   | `StancesNot`, the excluded forms (not extracted)   |
+| 68        | `EquippedItemClass` (-1 none, 2 weapon, 4 armor)   |
+| 69        | `EquippedItemSubClassMask`                         |
+| 95–97     | `EffectApplyAuraName` for the three effects        |
+| 110–112   | `EffectMiscValue` for the three effects            |
+
 The four localized-string blocks are 17 fields wide (16 locale slots + flags),
 spaced exactly 17 apart, and only the first slot of each is populated. The
 unused slots all hold the same sentinel values (`20`, `16712190`), which is what
@@ -88,6 +101,133 @@ The remaining 671 shared ids are renamed. Examples:
 
 Treat every mechanical claim about this server as needing verification against
 extracted data.
+
+## Prerequisites — the columns that make a pick _wrong_
+
+Every other axis the advisor ranks on is a preference. These two are not: a card
+gated on Cat Form is uncastable without Cat Form, and a card gated on Polearms is
+unusable by a build that dual wields. Both were reported by the player as
+recommendations the advisor had no way to avoid making, because none of it was in
+the catalog.
+
+### Shapeshift forms — and the attribute that decides what the mask means
+
+Found by looking for a column where the Cat Form abilities agree, the Bear Form
+abilities agree differently, and unrelated casters agree with neither. Field 12
+answers: Shred / Rake / Rip = `0x1`, Maul / Enrage / Demoralizing Roar = `0x90`.
+
+Decoding bit _n_ as form _n+1_ against `SpellShapeshiftForm.dbc` (61 rows, id at
+field 0, name at field 2) names those as form 1 and forms 5 + 8 (Bear + Dire
+Bear), and reads every other mask in the pool sensibly too:
+
+| Mask         | Forms                    | Cards                             |
+| ------------ | ------------------------ | --------------------------------- |
+| `0x00020000` | Defensive Stance         | Revenge, Shield Slam              |
+| `0x20000000` | Stealth                  | Garrote, Ambush, Cheap Shot, Sap  |
+| `0x40000000` | Moonkin Form             | Starfire, Hurricane, Faerie Fire  |
+| `0x00008000` | Ghost Wolf               | Earth Shock, Frost Shock          |
+
+**The mask alone is ambiguous, and reading it unguarded is a real bug.** Shred
+lists Cat Form because it cannot be used outside it, but Fireball lists
+Metamorphosis and Holy Light lists Spirit of Redemption — and those are forms the
+spell is _also_ allowed in, which is the opposite claim. Taking every non-zero
+mask as a requirement puts a fictional prerequisite on 84 caster spells.
+
+`AttributesEx2` bit 19 (field 6) separates the two groups perfectly. Clear on
+every spell whose mask is a genuine requirement (Shred, Rake, Rip, Maul, Enrage,
+Revenge, Shield Slam, Garrote, Ambush, Cheap Shot); set on every spell whose mask
+is a permission (Fireball, Renew, Holy Light, Power Word: Shield, Starfire,
+Hurricane, Rejuvenation, Corruption). Read the mask as a requirement only when
+the bit is clear. That gives **157 form-gated cards**.
+
+Field 14 is the mirror, `StancesNot`, and it confirms the reading independently:
+the rogue openers exclude the druid forms (`0x9f`) and the healing spells exclude
+Shadowform and Moonkin Form (`0x48000000`). Not extracted — a card you cannot use
+in a form you are not in restricts nothing.
+
+#### Form 1 has no name, and it is the most important one
+
+Ascension leaves form 1's name blank in `SpellShapeshiftForm.dbc`. Form 1 is Cat
+Form, and 62 cards are gated on it. Establishing that by name is impossible, so
+it comes from the granting card's effects instead: fields 95–97 hold the
+per-effect aura type and 110–112 the matching misc value, and aura **36** is the
+shapeshift aura. Every known form-granting card carries it with its own form id —
+Cat Form → 1, Bear Form → 5, Moonkin Form → 31, Travel Form → 3, Ghost Wolf → 16,
+Shadowform → 28.
+
+21 cards in the pool grant a form. Three of them (Cat Form, Serpent Form, Worgen
+Form) grant form 1, so any of the three satisfies Shred.
+
+**The requirement is an any-of.** Maul lists Bear Form _and_ Dire Bear Form, and
+Bear Form alone satisfies it — no card in the pool grants Dire Bear Form at all,
+so reading the list as an all-of would make 40 bear abilities permanently
+unusable.
+
+### Equipped items
+
+`EquippedItemClass` (field 68) takes exactly three values across the pool: -1 (no
+requirement, 2,719 cards), 2 (a weapon, 348) and 4 (armor, 25 — all shields).
+`EquippedItemSubClassMask` (field 69) decodes against `ItemSubClass.dbc` (keyed
+by class at field 0 and subclass at field 1, display name at field 27) and lands
+on the nose every time:
+
+| Card        | Mask       | Subclasses               |
+| ----------- | ---------- | ------------------------ |
+| Thrust      | `0x40`     | Polearms                 |
+| Backstab    | `0x8000`   | Daggers                  |
+| Aimed Shot  | `0x4000c`  | Bows, Guns, Crossbows    |
+| Shield Bash | class 4, `0x40` | Shields             |
+
+A zero mask means any subclass of the class — 99 cards demand "a weapon" without
+naming a kind, and that is not the same as no requirement.
+
+`ItemSubClass.dbc` field 9 is handedness: value **2** partitions the weapon
+subclasses exactly into the two-handers (Two-Handed Axes/Maces/Swords/Exotics,
+Polearms, Staves, Spears, Fishing Poles) and nothing else. Ranged subclasses sit
+on the not-two-handed side, which is correct rather than a near-miss: a bow
+occupies the ranged slot and never competes with a second one-hander. That column
+is what makes `twoHandedOnly` — and so the dual-wield check — possible. 17 cards
+carry it.
+
+## Variant families — `@ext:This uses X modifiers.:ext@`
+
+Ascension writes a machine-readable marker into the tooltip saying that a spell
+is driven by another spell's stats. 390 cards carry one:
+
+```
+Arcane Bullet  → @ext:This uses Aimed Shot modifiers.:ext@
+Storm Maul     → @ext:This uses Maul modifiers.:ext@
+Dusk Maul      → @ext:This uses Maul modifiers.:ext@
+Thrust         → @ext:This uses Sinister Strike modifiers.:ext@
+```
+
+This is the only structured evidence in the client that two cards are the same
+spell — a school reskin (Storm Maul / Dusk Maul) or a straight substitute (Arcane
+Bullet for Aimed Shot). It yields **145 families with more than one member**,
+covering 545 cards; the Lava Lash family alone has nine.
+
+Three things the parser has to handle, each found against the real catalog:
+
+- **The sentence is not the whole block.** Holy Supernova leads with "These
+  effects cause no threat."; Slice and Ice trails with an equipment note. Scan
+  inside the block rather than anchoring to its edges.
+- **The phrase is not always a card name.** "This heal uses Penance heal
+  modifiers" names Penance. Trailing words are dropped until the remainder
+  resolves against the pool, and a phrase that never resolves is discarded rather
+  than kept — a family key naming a card outside the pool groups nothing while
+  looking like it worked.
+- **The marker drops a qualifier the name keeps.** Fire Swipe (Cat) says it uses
+  "Swipe" modifiers, and the pool holds Swipe (Cat) and Swipe (Bear) but no bare
+  Swipe. The card's own qualifier is carried across, which resolves the Cat
+  variants to the Cat parent — they are gated on different forms and are not
+  interchangeable.
+
+Where the parent is real but **not slottable**, its variants are still redundant
+with each other: there is no bear Swipe in the pool, yet the six bear school
+variants are one spell six ways. Those are grouped under an arbitrary but stable
+member of the group, so the family key always names a card that exists. 386 of
+the 390 markers end up in a family; the 9 that resolve to nothing name cards
+outside the pool (Claw, Feral Spirits) or are junk text.
 
 ## Probing caveat
 

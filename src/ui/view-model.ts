@@ -189,9 +189,23 @@ export function problemHeadline(problems: readonly AdviceProblem[]): string | nu
   if (dropped === 0) {
     return 'The model returned fewer picks than there are slots. Nothing was invented to fill them.';
   }
+
+  // Prerequisite and redundancy drops need their own sentence. Those picks *did*
+  // resolve to real cards on the shortlist -- they were removed because the
+  // client's own data says they could not be used, or added nothing -- so the
+  // generic line would tell the player something untrue about their loadout.
+  const unusable = problems.filter(
+    (p) => p.kind === 'unmet-form' || p.kind === 'redundant-variant',
+  ).length;
+  if (unusable === dropped) {
+    return `${String(dropped)} pick${dropped === 1 ? '' : 's'} from the model ${
+      dropped === 1 ? 'was' : 'were'
+    } dropped: ${dropped === 1 ? 'it' : 'they'} could not be used in this loadout.`;
+  }
+
   return `${String(dropped)} pick${dropped === 1 ? '' : 's'} from the model ${
     dropped === 1 ? 'was' : 'were'
-  } dropped: ${dropped === 1 ? 'it' : 'they'} did not resolve to a card on the shortlist.`;
+  } dropped: ${dropped === 1 ? 'it' : 'they'} did not resolve to a usable card on the shortlist.`;
 }
 
 export function usageLine(

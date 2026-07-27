@@ -30,11 +30,46 @@ import type { CardFamily, CardGrade, CardRarity } from '../domain/cards.ts';
  */
 export type ClassSource = 'advancement' | 'skill-line' | 'none';
 
+/**
+ * An item the card cannot be used without, from `Spell.dbc`'s equipped-item gate.
+ *
+ * `subclasses` is an any-of list. An empty one means any item of the class, not
+ * the absence of a requirement — 99 cards demand "a weapon" without naming a
+ * kind, and reading that as unrestricted is how a build with no weapon equipped
+ * gets handed a weapon ability.
+ */
+export interface EquipRequirement {
+  readonly itemClass: 'weapon' | 'armor';
+  readonly subclasses: readonly string[];
+  /** Every named subclass is two-handed, so the card rules out dual wielding. */
+  readonly twoHandedOnly: boolean;
+}
+
 export interface CatalogCard {
   readonly spell: number;
   readonly name: string;
   readonly rank: string | null;
   readonly description: string;
+  /**
+   * Shapeshift forms the card is unusable outside of; any one satisfies it.
+   *
+   * A hard prerequisite, unlike every other axis in the catalog: a loadout
+   * holding Aethershred and no card granting Cat Form holds a card it can never
+   * cast. 157 cards carry one.
+   */
+  readonly requiresForms: readonly string[];
+  /** The form this card puts the character into, which is how the above is met. */
+  readonly grantsForm: string | null;
+  readonly requiresEquip: EquipRequirement | null;
+  /**
+   * The card whose modifiers this one shares, from Ascension's own marker.
+   *
+   * Two cards naming the same parent are variants of one spell — a school
+   * reskin like Storm Maul and Dusk Maul, or a substitute like Arcane Bullet for
+   * Aimed Shot. A loadout wants one member of a family, not several, because the
+   * second adds no scaling the first did not already have.
+   */
+  readonly sharesModifiersWith: string | null;
   readonly families: readonly CardFamily[];
   readonly grades: readonly CardGrade[];
   readonly rarities: readonly CardRarity[];

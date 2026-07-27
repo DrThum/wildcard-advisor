@@ -20,12 +20,19 @@ import { parseDbc, type DbcTable } from './dbc/reader.ts';
 import {
   ADVANCEMENT_TYPE_PATH,
   CHARACTER_ADVANCEMENT,
+  ITEM_CLASS_ARMOR,
+  ITEM_CLASS_WEAPON,
+  ITEM_SUB_CLASS,
+  SHAPESHIFT_AURA,
   SKILL_CARD,
   SKILL_LINE,
   SKILL_LINE_ABILITY,
   SPELL,
+  SPELL_SHAPESHIFT_FORM,
   SPELL_TAGS,
   SPELL_TAG_TYPES,
+  STANCES_ARE_PERMISSIVE,
+  TWO_HANDED,
   assertFieldCount,
 } from './dbc/layout.ts';
 
@@ -44,11 +51,44 @@ const DEFAULT_OUT = 'data/catalog.json';
  */
 export type ClassSource = 'advancement' | 'skill-line' | 'none';
 
+/**
+ * An item the card cannot be used without.
+ *
+ * `subclasses` is an any-of list, and an empty one means any item of the class
+ * — 99 cards gate on "a weapon" without naming which kind. That distinction has
+ * to survive into the catalog: an empty list read as "no requirement" would let
+ * the advisor hand a weapon ability to a build that equips none.
+ */
+export interface EquipRequirement {
+  readonly itemClass: 'weapon' | 'armor';
+  readonly subclasses: readonly string[];
+  /**
+   * Every named subclass is two-handed, so the card rules out dual wielding.
+   * False when the list is empty — "any weapon" includes one-handers.
+   */
+  readonly twoHandedOnly: boolean;
+}
+
 export interface CatalogCard {
   readonly spell: number;
   readonly name: string;
   readonly rank: string | null;
   readonly description: string;
+  /**
+   * Shapeshift forms the card cannot be used outside of; any one satisfies it.
+   * Empty for all but 157 cards.
+   */
+  readonly requiresForms: readonly string[];
+  /** The form this card puts the character into, which is how the above is met. */
+  readonly grantsForm: string | null;
+  readonly requiresEquip: EquipRequirement | null;
+  /**
+   * The card whose modifiers this one shares, from Ascension's own
+   * `@ext:This uses X modifiers.:ext@` marker. Two cards naming the same parent
+   * are variants of one spell — a school reskin or a straight substitute — and a
+   * loadout wants one of them, not several.
+   */
+  readonly sharesModifiersWith: string | null;
   /** DEFAULT is an ability card, TALENT a talent card. */
   readonly families: readonly string[];
   readonly grades: readonly string[];
@@ -157,6 +197,81 @@ export function parseRarity(token: string): string {
  */
 const RARITY_FAMILIES = new Set(['DEFAULT', 'TALENT']);
 
+/**
+ * Ascension's own marker for "this spell is driven by another spell's stats".
+ *
+ * Authored by the server rather than inferred by us, which is what makes it
+ * trustworthy: 390 cards carry it, and it is the only structured evidence in the
+ * client that Arcane Bullet is an Aimed Shot substitute, or that Storm Maul and
+ * Dusk Maul are two school reskins of Maul.
+ */
+const EXT_BLOCK = /@ext:([^]*?):ext@/g;
+const USES_MODIFIERS = /\buses\s+(.+?)\s+modifiers?\b/i;
+
+/**
+ * Pulls the raw "uses X modifiers" phrase out of a description.
+ *
+ * The sentence is not always the whole `@ext` block and not always first --
+ * Holy Supernova leads with "These effects cause no threat." and Slice and Ice
+ * trails with an equipment note -- so this scans inside each block rather than
+ * anchoring to its edges. The phrase it returns is not yet a card name:
+ * Ascension writes "This heal uses Penance heal modifiers", where the parent is
+ * Penance. `resolveSharedModifiers` does that half.
+ */
+export function parseSharedModifiers(description: string): string | null {
+  for (const block of description.matchAll(EXT_BLOCK)) {
+    const phrase = USES_MODIFIERS.exec(block[1] ?? '')?.[1]?.trim();
+    if (phrase) return phrase;
+  }
+  return null;
+}
+
+/**
+ * Resolves a marker phrase to a card that exists, or to nothing.
+ *
+ * Trailing qualifiers ("Penance heal") are dropped a word at a time until the
+ * remainder names a real card. Returning null rather than the raw phrase is the
+ * point: the value is used as a redundancy key, and a key naming a card that is
+ * not in the pool would quietly group nothing while looking like it worked.
+ */
+export function resolveSharedModifiers(
+  phrase: string,
+  names: ReadonlyMap<string, string>,
+  selfName = '',
+): string | null {
+  // The marker drops the qualifier the card name keeps: Fire Swipe (Cat) says
+  // it uses "Swipe" modifiers, and the pool holds Swipe (Cat) and Swipe (Bear)
+  // but no bare Swipe. Carrying the card's own qualifier across resolves the
+  // Cat variants to the Cat parent and the Bear ones to the Bear parent, which
+  // matters because the two are gated on different forms.
+  const qualifier = /\s(\([^)]+\))$/.exec(selfName)?.[1] ?? '';
+  const words = phrase.split(/\s+/);
+  for (let n = words.length; n > 0; n--) {
+    const stem = words.slice(0, n).join(' ');
+    const qualified = qualifier && names.get(`${stem} ${qualifier}`.toLowerCase());
+    if (qualified) return qualified;
+    const bare = names.get(stem.toLowerCase());
+    if (bare) return bare;
+  }
+  return null;
+}
+
+/** Bit *n* of a stance mask is form *n + 1*. */
+function formIds(low: number, high: number): number[] {
+  const out: number[] = [];
+  for (let b = 0; b < 32; b++) if (low & (1 << b)) out.push(b + 1);
+  for (let b = 0; b < 32; b++) if (high & (1 << b)) out.push(b + 33);
+  return out;
+}
+
+function subClassBits(mask: number): number[] {
+  // A mask of all ones is the same statement as an empty one -- any subclass.
+  if (mask === 0 || mask === 0xffffffff) return [];
+  const out: number[] = [];
+  for (let b = 0; b < 32; b++) if (mask & (1 << b)) out.push(b);
+  return out;
+}
+
 export function buildCatalog(clientDir: string, contentDir: string): CatalogFile {
   const spellPath = `${clientDir}/patch-T/DBFilesClient/Spell.dbc`;
   const spell = loadDbc(spellPath, SPELL.fieldCount);
@@ -184,6 +299,14 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
     `${clientDir}/patch-M/DBFilesClient/CharacterAdvancement.dbc`,
     CHARACTER_ADVANCEMENT.fieldCount,
     true,
+  );
+  const shapeshift = loadDbc(
+    `${clientDir}/patch-S/DBFilesClient/SpellShapeshiftForm.dbc`,
+    SPELL_SHAPESHIFT_FORM.fieldCount,
+  );
+  const itemSubClass = loadDbc(
+    `${clientDir}/patch-M/DBFilesClient/ItemSubClass.dbc`,
+    ITEM_SUB_CLASS.fieldCount,
   );
 
   // --- the Paths, which are not cards --------------------------------------
@@ -239,6 +362,11 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
   const names = new Map<number, string>();
   const ranks = new Map<number, string>();
   const descriptions = new Map<number, string>();
+  /** Form ids a card requires; empty when its mask is permissive or absent. */
+  const requiredFormIds = new Map<number, number[]>();
+  /** Form id a card puts the character into. */
+  const grantedFormId = new Map<number, number>();
+  const equipGates = new Map<number, { itemClass: number; subclasses: number[] }>();
   const paths: CatalogPath[] = [];
   for (const r of spell.records()) {
     const id = spell.getUint(r, SPELL.id);
@@ -261,12 +389,112 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
     names.set(id, spell.getString(r, SPELL.name) ?? '');
     ranks.set(id, spell.getString(r, SPELL.rank) ?? '');
     descriptions.set(id, spell.getString(r, SPELL.description) ?? '');
+
+    // The stance mask is only a requirement when the permissive bit is clear.
+    // Read unconditionally and it says Fireball needs Metamorphosis.
+    const permissive = (spell.getUint(r, SPELL.attributesEx2) & STANCES_ARE_PERMISSIVE) !== 0;
+    if (!permissive) {
+      const forms = formIds(
+        spell.getUint(r, SPELL.stances),
+        spell.getUint(r, SPELL.stancesHigh),
+      );
+      if (forms.length > 0) requiredFormIds.set(id, forms);
+    }
+
+    for (let e = 0; e < SPELL.effectAura.length; e++) {
+      if (spell.getInt(r, SPELL.effectAura[e]!) === SHAPESHIFT_AURA) {
+        grantedFormId.set(id, spell.getInt(r, SPELL.effectMiscValue[e]!));
+        break;
+      }
+    }
+
+    const itemClass = spell.getInt(r, SPELL.equippedItemClass);
+    if (itemClass === ITEM_CLASS_WEAPON || itemClass === ITEM_CLASS_ARMOR) {
+      equipGates.set(id, {
+        itemClass,
+        subclasses: subClassBits(spell.getUint(r, SPELL.equippedItemSubClassMask)),
+      });
+    }
   }
   if (paths.length !== pathIds.size) {
     throw new Error(
       `${String(pathIds.size)} Paths in CharacterAdvancement.dbc but ${String(paths.length)} ` +
         `resolved against Spell.dbc; the two files came from different client versions.`,
     );
+  }
+
+  // Case-insensitive index of every name in the pool, for resolving the
+  // modifier markers. Safe as a plain map because a name identifies exactly one
+  // card *within the pool*, even though Spell.dbc as a whole reuses names.
+  const poolNames = new Map<string, string>();
+  for (const n of names.values()) if (n) poolNames.set(n.toLowerCase(), n);
+
+  // --- variant families ----------------------------------------------------
+  // Resolved here rather than per card because the fallback below needs to see
+  // the whole pool at once.
+  const modifierParent = new Map<number, string>();
+  const orphaned = new Map<string, number[]>();
+  let markers = 0;
+  for (const [id, description] of descriptions) {
+    const phrase = parseSharedModifiers(description);
+    if (phrase === null) continue;
+    markers++;
+    const self = names.get(id) ?? '';
+    const parent = resolveSharedModifiers(phrase, poolNames, self);
+    // A card naming itself is describing its own scaling, not a variant.
+    if (parent === self) continue;
+    if (parent !== null) {
+      modifierParent.set(id, parent);
+      continue;
+    }
+    // The parent is real but not slottable, which still leaves its variants
+    // redundant with *each other*: there is no bear Swipe in the pool, yet Fire
+    // Swipe (Bear) and Frost Swipe (Bear) are the same spell in two schools. The
+    // qualifier is part of the key so the Bear group does not swallow the Cat
+    // one — those are gated on different forms and are not interchangeable.
+    const qualifier = /\s(\([^)]+\))$/.exec(self)?.[1] ?? '';
+    push(orphaned, `${phrase.toLowerCase()}${qualifier.toLowerCase()}`, id);
+  }
+  for (const ids of orphaned.values()) {
+    // A lone orphan has nothing to be redundant with, so it keeps no parent.
+    if (ids.length < 2) continue;
+    // The head is arbitrary but stable — the group only needs a shared key, and
+    // it must name a card that exists so the prompt can print it.
+    const sorted = [...ids].sort((a, b) =>
+      (names.get(a) ?? '').localeCompare(names.get(b) ?? ''),
+    );
+    const head = names.get(sorted[0]!)!;
+    for (const id of sorted.slice(1)) modifierParent.set(id, head);
+  }
+
+  // --- form labels ---------------------------------------------------------
+  // Requirement matching is by form *id*; these labels exist so the prompt and
+  // the UI can name a form. Ascension leaves form 1's name blank and form 1 is
+  // Cat Form, so a blank falls back to the card that grants it -- the lowest
+  // spell id among them, since three cards (Cat, Serpent and Worgen Form) all
+  // put the character into that one form and any of them satisfies the gate.
+  const formLabel = new Map<number, string>();
+  for (const r of shapeshift.records()) {
+    const name = shapeshift.getString(r, SPELL_SHAPESHIFT_FORM.name) ?? '';
+    if (name) formLabel.set(shapeshift.getUint(r, SPELL_SHAPESHIFT_FORM.id), name);
+  }
+  for (const [id, form] of [...grantedFormId].sort((a, b) => a[0] - b[0])) {
+    if (!formLabel.has(form)) formLabel.set(form, names.get(id) ?? `Form ${String(form)}`);
+  }
+
+  // --- item subclass labels ------------------------------------------------
+  const subClassLabel = new Map<string, string>();
+  const twoHanded = new Set<string>();
+  for (const r of itemSubClass.records()) {
+    const key = `${String(itemSubClass.getInt(r, ITEM_SUB_CLASS.itemClass))}/${String(
+      itemSubClass.getInt(r, ITEM_SUB_CLASS.subClass),
+    )}`;
+    const label =
+      itemSubClass.getString(r, ITEM_SUB_CLASS.name) ||
+      itemSubClass.getString(r, ITEM_SUB_CLASS.shortName) ||
+      '';
+    if (label) subClassLabel.set(key, label);
+    if (itemSubClass.getInt(r, ITEM_SUB_CLASS.handedness) === TWO_HANDED) twoHanded.add(key);
   }
 
   // --- class/tab, source 1: CharacterAdvancementData.json -------------------
@@ -321,6 +549,12 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
     classFromSkillLine: 0,
     classUnknown: 0,
     tagged: 0,
+    formGated: 0,
+    formGranting: 0,
+    equipGated: 0,
+    twoHandedOnly: 0,
+    sharingModifiers: markers,
+    inVariantFamily: 0,
   };
   const cards: CatalogCard[] = [];
 
@@ -359,11 +593,40 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
     const tags = [...(tagsOfSpell.get(id) ?? [])].sort();
     if (tags.length > 0) counts.tagged!++;
 
+    const requiresForms = (requiredFormIds.get(id) ?? []).map(
+      (f) => formLabel.get(f) ?? `Form ${String(f)}`,
+    );
+    if (requiresForms.length > 0) counts.formGated!++;
+
+    const grantedForm = grantedFormId.get(id);
+    const grantsForm = grantedForm === undefined ? null : (formLabel.get(grantedForm) ?? null);
+    if (grantsForm) counts.formGranting!++;
+
+    const gate = equipGates.get(id);
+    let requiresEquip: EquipRequirement | null = null;
+    if (gate) {
+      const keys = gate.subclasses.map((b) => `${String(gate.itemClass)}/${String(b)}`);
+      requiresEquip = {
+        itemClass: gate.itemClass === ITEM_CLASS_WEAPON ? 'weapon' : 'armor',
+        subclasses: keys.map((k) => subClassLabel.get(k) ?? k),
+        twoHandedOnly: keys.length > 0 && keys.every((k) => twoHanded.has(k)),
+      };
+      counts.equipGated!++;
+      if (requiresEquip.twoHandedOnly) counts.twoHandedOnly!++;
+    }
+
+    const sharesModifiersWith = modifierParent.get(id) ?? null;
+    if (sharesModifiersWith) counts.inVariantFamily!++;
+
     cards.push({
       spell: id,
       name,
       rank: ranks.get(id) || null,
       description: descriptions.get(id) ?? '',
+      requiresForms,
+      grantsForm,
+      requiresEquip,
+      sharesModifiersWith,
       families: [...entry.families].sort(),
       grades: [...entry.grades].sort(),
       rarities: [...entry.rarities].sort(),
@@ -375,6 +638,17 @@ export function buildCatalog(clientDir: string, contentDir: string): CatalogFile
       tags,
     });
     counts.cards!++;
+  }
+
+  // A pool with no form-gated and no weapon-gated cards means one of the two
+  // masks stopped decoding -- most likely a patch shifted Spell.dbc. Silence
+  // there would drop every prerequisite at once and look like clean data.
+  if (counts.formGated! === 0 || counts.equipGated! === 0) {
+    throw new Error(
+      `no ${counts.formGated! === 0 ? 'form' : 'equipment'}-gated cards found. The Spell.dbc ` +
+        `requirement columns no longer decode; re-derive them before shipping a catalog that ` +
+        `silently claims every card is usable by every build.`,
+    );
   }
 
   if (counts.missingName! > 0) {
@@ -418,6 +692,12 @@ function main(): void {
   console.log(`  class via skill line:  ${counts.classFromSkillLine}`);
   console.log(`  class unknown:         ${counts.classUnknown}`);
   console.log(`  carrying tags:         ${counts.tagged}`);
+  console.log(`  form-gated:            ${counts.formGated}`);
+  console.log(`  granting a form:       ${counts.formGranting}`);
+  console.log(`  equipment-gated:       ${counts.equipGated} (${counts.twoHandedOnly} two-handed only)`);
+  console.log(
+    `  modifier markers:      ${counts.sharingModifiers} (${counts.inVariantFamily} placed in a variant family)`,
+  );
   console.log(`  client Spell.dbc:      ${catalog.sourceModifiedAt}`);
 }
 
