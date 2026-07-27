@@ -25,6 +25,7 @@ import { describeForPrompt } from '../advisor/prompt.ts';
 import type { AdviceResult } from '../advisor/advise.ts';
 import type { AdviceGroup, AdvicePick } from '../advisor/response.ts';
 import type { Candidate } from '../retrieval/retrieve.ts';
+import type { SharedBuild } from './share-code.ts';
 import { h } from './dom.ts';
 import {
   GROUP_LABELS,
@@ -90,9 +91,48 @@ const GROUP_NOTES: Readonly<Record<AdviceGroup, string>> = {
 
 export function renderAdvice(result: AdviceResult): HTMLElement {
   const { advice, retrieval, usage } = result;
-  const candidates = candidatesById(retrieval);
-  const headline = problemHeadline(advice.problems);
   const usageText = usageLine(usage);
+
+  return renderBuild(advice, candidatesById(retrieval), [
+    renderShortlist(result),
+    h('p', {
+      class: 'note',
+      text: usageText
+        ? `The level grants between 10 and 60 stay random; these picks are the part you control. ${usageText}.`
+        : 'The level grants between 10 and 60 stay random; these picks are the part you control.',
+    }),
+  ]);
+}
+
+/**
+ * A loadout that arrived as a link rather than from a model call.
+ *
+ * Rendered by the same code as the app's own results, because it is the same
+ * build — but with two things it genuinely does not have. There is no shortlist,
+ * so no pick carries its evidence notes; and there are no rejected picks,
+ * because nothing was asked of a model here. An empty candidate map is what
+ * produces the first, and the note below is what stops the absence reading as
+ * "these picks had no evidence" rather than "the evidence did not travel".
+ */
+export function renderSharedBuild(build: SharedBuild): HTMLElement {
+  return renderBuild(build.advice, new Map(), [
+    h('p', {
+      class: 'note',
+      text:
+        'This build was shared as a link. Every card was checked against this site’s card pool ' +
+        `(${build.catalogStamp.slice(0, 10)}) when the link was opened, so nothing here is a ` +
+        'card the server does not have. What did not travel is the shortlist it was chosen ' +
+        'from, so the per-card evidence is missing — run your own query to see that.',
+    }),
+  ]);
+}
+
+function renderBuild(
+  advice: AdviceResult['advice'],
+  candidates: ReadonlyMap<number, Candidate>,
+  footer: readonly (HTMLElement | null)[],
+): HTMLElement {
+  const headline = problemHeadline(advice.problems);
 
   return h('section', { class: 'advice' }, [
     advice.summary ? h('p', { class: 'summary', text: advice.summary }) : null,
@@ -117,13 +157,7 @@ export function renderAdvice(result: AdviceResult): HTMLElement {
           h('p', { text: advice.caveats }),
         ])
       : null,
-    renderShortlist(result),
-    h('p', {
-      class: 'note',
-      text: usageText
-        ? `The level grants between 10 and 60 stay random; these picks are the part you control. ${usageText}.`
-        : 'The level grants between 10 and 60 stay random; these picks are the part you control.',
-    }),
+    ...footer,
   ]);
 }
 

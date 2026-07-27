@@ -14,7 +14,7 @@
  * exists to prevent.
  */
 
-import { loadCatalog, type CatalogPath } from '../data/catalog-data.ts';
+import { loadCatalog, type CatalogFile, type CatalogPath } from '../data/catalog-data.ts';
 import { loadSuggestions, type SuggestionFile } from '../data/suggestion-data.ts';
 import { buildIndex, type CardIndex } from '../retrieval/retrieve.ts';
 import { NoCandidatesError, advise } from '../advisor/advise.ts';
@@ -22,11 +22,20 @@ import { AdviceFormatError } from '../advisor/response.ts';
 import { LlmError } from '../llm/provider.ts';
 import { createProvider } from '../llm/registry.ts';
 import { LEVEL_CAP, buildTotals } from '../domain/catalog.ts';
-import { renderAdvice } from './advice-view.ts';
+import { renderAdvice, renderSharedBuild } from './advice-view.ts';
 import { createRequiredPicker, type RequiredPicker } from './required-picker.ts';
 import { createSettingsPane } from './settings-pane.ts';
+import { createShareBar } from './share-bar.ts';
+import {
+  decodeShare,
+  encodeShare,
+  readPastedCode,
+  readShareFragment,
+  shareUrl,
+} from './share-code.ts';
 import { clearAdvice, loadAdvice, saveAdvice } from './saved-advice.ts';
 import { clear, h } from './dom.ts';
+import type { Advice } from '../advisor/response.ts';
 
 export function mountApp(root: HTMLElement): void {
   const { abilities, talents } = buildTotals();
@@ -52,6 +61,23 @@ export function mountApp(root: HTMLElement): void {
   let suggestions: SuggestionFile | null = null;
   let required: RequiredPicker | null = null;
   let inFlight: AbortController | null = null;
+  /** Whatever loadout is on screen, whoever produced it, for the share link. */
+  let onScreen: Advice | null = null;
+
+  const shareBar = createShareBar({
+    async linkToBuild() {
+      if (!onScreen) throw new Error('There is no loadout on screen to link to.');
+      // `loadCatalog` caches its promise, so this is the already-loaded catalog
+      // in every case but the one where the player is quick off the mark.
+      const code = await encodeShare(onScreen, await loadCatalog());
+      return shareUrl(location.href, code);
+    },
+    async importCode(text) {
+      const code = readPastedCode(text);
+      if (!code) throw new Error('There was nothing to import in that.');
+      return showShared(code, await loadCatalog());
+    },
+  });
 
   const requiredSlot = h('div', {}, [h('p', { class: 'note', text: 'Loading the card pool…' })]);
 
@@ -77,6 +103,7 @@ export function mountApp(root: HTMLElement): void {
     ]),
     settings.element,
     form,
+    shareBar.element,
     output,
   );
 
@@ -91,13 +118,41 @@ export function mountApp(root: HTMLElement): void {
     message.className = kind === 'error' ? 'message error' : 'message';
   }
 
+  /**
+   * Renders a shared build, and makes the address bar agree with the screen.
+   *
+   * The fragment is rewritten even for a pasted code, so a reload shows what the
+   * player is looking at rather than the last loadout they generated themselves.
+   * `replaceState` rather than assigning `location.hash`, which would scroll the
+   * page to a non-existent anchor.
+   */
+  async function showShared(code: string, catalog: CatalogFile): Promise<string> {
+    const shared = await decodeShare(code, catalog);
+    clear(output);
+    output.append(renderSharedBuild(shared));
+    onScreen = shared.advice;
+    shareBar.setShareable(true);
+    history.replaceState(null, '', shareUrl(location.href, code));
+    // Deliberately not saved: a shared build is someone else's answer, and
+    // overwriting the player's own last loadout with it would lose theirs. The
+    // link in the address bar is what brings this one back.
+    return 'A shared build. Your own last loadout is untouched — run a query to go back to it.';
+  }
+
+  const fragmentCode = readShareFragment(location.hash);
+
   // Before the catalog, deliberately: the stored result carries its own cards
   // and shortlist, so the last answer is on screen immediately rather than
-  // waiting on 1.6 MB the restore does not need.
-  const saved = loadAdvice();
+  // waiting on 1.6 MB the restore does not need. Skipped when a shared build is
+  // being opened, which needs the catalog and is what the player asked for.
+  const saved = fragmentCode ? null : loadAdvice();
   if (saved) {
     output.append(renderAdvice(saved));
+    onScreen = saved.advice;
+    shareBar.setShareable(true);
     say('Your last loadout, restored from this browser. A new query replaces it.');
+  } else if (fragmentCode) {
+    say('Opening a shared build…');
   }
 
   void loadCatalog().then(
@@ -118,6 +173,12 @@ export function mountApp(root: HTMLElement): void {
         }),
       );
       updateSubmitState();
+
+      if (fragmentCode) {
+        void showShared(fragmentCode, loaded).then(say, (error: unknown) => {
+          say(error instanceof Error ? error.message : String(error), 'error');
+        });
+      }
     },
     (error: unknown) => {
       clear(requiredSlot);
@@ -159,10 +220,14 @@ export function mountApp(root: HTMLElement): void {
     cancel.hidden = false;
     updateSubmitState();
     clear(output);
+    onScreen = null;
+    shareBar.setShareable(false);
     // Erased at the start of the query, not at the end: once the old loadout
     // leaves the screen it must not come back on a reload as if it were the
-    // answer to the question just asked.
+    // answer to the question just asked. The share fragment goes for the same
+    // reason -- it describes a build that is no longer on the page.
     clearAdvice();
+    clearShareFragment();
     say(
       suggestions
         ? 'Asking the model…'
@@ -182,6 +247,8 @@ export function mountApp(root: HTMLElement): void {
         clear(output);
         output.append(renderAdvice(result));
         saveAdvice(result);
+        onScreen = result.advice;
+        shareBar.setShareable(true);
         say(
           result.advice.problems.length === 0
             ? 'Every pick resolved to a card on the shortlist.'
@@ -197,6 +264,13 @@ export function mountApp(root: HTMLElement): void {
         updateSubmitState();
       });
   });
+
+  function clearShareFragment(): void {
+    if (!location.hash) return;
+    const url = new URL(location.href);
+    url.hash = '';
+    history.replaceState(null, '', url.toString());
+  }
 
   cancel.addEventListener('click', () => {
     inFlight?.abort();

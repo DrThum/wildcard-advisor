@@ -184,6 +184,39 @@ button.ghost {
   color: var(--bad);
 }
 
+/* Sharing a build */
+
+.share {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+/* Monospace and full width: this is a value to copy, not prose to read. */
+.share-link {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+}
+
+.share-import-box summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.share-import-box[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.share-import {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  width: 100%;
+}
+
 /* Held-cards picker */
 
 .required-picker {
