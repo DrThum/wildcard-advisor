@@ -5,11 +5,13 @@
  * click handlers, clipboard access and its own status line, and mixing that into
  * a pure renderer is how the renderer stops being testable without a DOM.
  *
- * The copy button always reveals the link in a selectable field as well as
- * writing it to the clipboard. `navigator.clipboard` is unavailable over plain
- * HTTP and can be refused outright, so the visible field is not a fallback bolted
- * on after a failure — it is the path that always works, with the clipboard write
- * as the convenience on top.
+ * There are two copy buttons, for the two kinds of link `encodeShare` makes: the
+ * full build with its reasoning, and a much shorter "build-only" link that drops
+ * the prose. Both reveal the link in a selectable field as well as writing it to
+ * the clipboard. `navigator.clipboard` is unavailable over plain HTTP and can be
+ * refused outright, so the visible field is not a fallback bolted on after a
+ * failure — it is the path that always works, with the clipboard write as the
+ * convenience on top.
  *
  * Import is deliberately a second door onto the same decoder. A link is the
  * primary way to share, but chat clients wrap and truncate long URLs, and the
@@ -24,15 +26,24 @@ export interface ShareBar {
   setShareable(shareable: boolean): void;
 }
 
+/** Which kind of link to build: the whole thing, or the cards and Path only. */
+export type ShareKind = 'full' | 'compact';
+
 export interface ShareBarHandlers {
   /** The link to this build. Throws with a displayable message if it cannot be made. */
-  linkToBuild: () => Promise<string>;
+  linkToBuild: (kind: ShareKind) => Promise<string>;
   /** Renders the imported build. Returns the message to show; throws to report a bad code. */
   importCode: (code: string) => Promise<string>;
 }
 
 export function createShareBar(handlers: ShareBarHandlers): ShareBar {
   const copy = h('button', { type: 'button', class: 'ghost', text: 'Copy link to this build' });
+  const copyCompact = h('button', {
+    type: 'button',
+    class: 'ghost',
+    text: 'Copy build-only link',
+    title: 'A much shorter link — the cards and Path, without the written reasoning',
+  });
   const link = h('input', {
     class: 'field share-link',
     type: 'text',
@@ -51,7 +62,7 @@ export function createShareBar(handlers: ShareBarHandlers): ShareBar {
   const importButton = h('button', { type: 'button', class: 'ghost', text: 'Import' });
   const status = h('p', { class: 'message', 'aria-live': 'polite' });
 
-  const shareRow = h('div', { class: 'row share-row' }, [copy]);
+  const shareRow = h('div', { class: 'row share-row' }, [copy, copyCompact]);
 
   const element = h('section', { class: 'share' }, [
     shareRow,
@@ -78,28 +89,44 @@ export function createShareBar(handlers: ShareBarHandlers): ShareBar {
     status.className = kind === 'error' ? 'message error' : 'message';
   }
 
-  copy.addEventListener('click', () => {
-    copy.disabled = true;
-    void handlers
-      .linkToBuild()
-      .then(async (url) => {
-        link.value = url;
-        link.hidden = false;
-        link.select();
-        try {
-          await navigator.clipboard.writeText(url);
-          say('Link copied. It carries the whole build — no server involved.');
-        } catch {
-          say('Copy the link above — this browser would not let the page write to the clipboard.');
-        }
-      })
-      .catch((error: unknown) => {
-        say(message(error), 'error');
-      })
-      .finally(() => {
-        copy.disabled = false;
-      });
-  });
+  function wireCopy(button: HTMLButtonElement, kind: ShareKind, onCopied: string): void {
+    button.addEventListener('click', () => {
+      // Both buttons off while either is working: they share the one link field
+      // and status line, so letting the other fire mid-flight would race them.
+      copy.disabled = true;
+      copyCompact.disabled = true;
+      void handlers
+        .linkToBuild(kind)
+        .then(async (url) => {
+          link.value = url;
+          link.hidden = false;
+          link.select();
+          try {
+            await navigator.clipboard.writeText(url);
+            say(onCopied);
+          } catch {
+            say(
+              'Copy the link above — this browser would not let the page write to the clipboard.',
+            );
+          }
+        })
+        .catch((error: unknown) => {
+          say(message(error), 'error');
+        })
+        .finally(() => {
+          copy.disabled = false;
+          copyCompact.disabled = false;
+        });
+    });
+  }
+
+  wireCopy(copy, 'full', 'Link copied. It carries the whole build — no server involved.');
+  wireCopy(
+    copyCompact,
+    'compact',
+    'Build-only link copied. Much shorter — it carries the cards and Path, but not the written ' +
+      'reasoning.',
+  );
 
   importButton.addEventListener('click', () => {
     const code = paste.value;

@@ -18,6 +18,19 @@
  * that explains it. Prose is the only thing that cannot be a pointer, and it is
  * most of the payload.
  *
+ * ## Two link kinds, because the prose is ~90% of the payload
+ *
+ * Measured on a full build, the model's reasoning — the summary, the caveats and
+ * every pick's `why` — is about nine tenths of the compressed code; the card ids
+ * are ~10%. So `encodeShare` takes `includeReasoning`. The default carries the
+ * whole thing. `includeReasoning: false` blanks every prose field and keeps only
+ * the ids and Path — a ~10× shorter link that survives a chat client's line
+ * wrapping. It is not a lossy version of the build: the card loadout *is* the
+ * advisor's real output (see CLAUDE.md), and a build-only link carries all of it
+ * exactly, just without the explanation. The wire format is unchanged — a
+ * blanked field is a valid empty string — so the same decoder reads both, and
+ * `SharedBuild.reasoningIncluded` tells the UI which kind arrived.
+ *
  * What does not travel, and why:
  *
  * - **The shortlist.** It is evidence about a *query*, not part of a build, and
@@ -113,18 +126,33 @@ const GROUPS: Readonly<
   watchTalents: { key: 'wt', cap: WATCH_TALENTS },
 };
 
-export async function encodeShare(advice: Advice, catalog: CatalogFile): Promise<string> {
+export interface ShareOptions {
+  /**
+   * Whether the model's prose travels. Defaults to true. False makes a
+   * "build-only" link: the same cards and Path, without the summary, caveats or
+   * per-pick reasoning — roughly a tenth the length. See the module note.
+   */
+  readonly includeReasoning?: boolean;
+}
+
+export async function encodeShare(
+  advice: Advice,
+  catalog: CatalogFile,
+  options: ShareOptions = {},
+): Promise<string> {
+  const withReasoning = options.includeReasoning ?? true;
+
   const payload: SharePayload = {
     v: FORMAT_VERSION,
     c: catalog.sourceModifiedAt,
-    s: advice.summary,
-    k: advice.caveats,
-    p: advice.path ? [advice.path.path.spell, advice.path.why] : null,
-    a: advice.startingAbilities.map(toTuple),
-    b: advice.abilityCards.map(toTuple),
-    t: advice.talentCards.map(toTuple),
-    wa: advice.watchAbilities.map(toTuple),
-    wt: advice.watchTalents.map(toTuple),
+    s: withReasoning ? advice.summary : '',
+    k: withReasoning ? advice.caveats : '',
+    p: advice.path ? [advice.path.path.spell, withReasoning ? advice.path.why : ''] : null,
+    a: advice.startingAbilities.map((pick) => toTuple(pick, withReasoning)),
+    b: advice.abilityCards.map((pick) => toTuple(pick, withReasoning)),
+    t: advice.talentCards.map((pick) => toTuple(pick, withReasoning)),
+    wa: advice.watchAbilities.map((pick) => toTuple(pick, withReasoning)),
+    wt: advice.watchTalents.map((pick) => toTuple(pick, withReasoning)),
   };
 
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
@@ -147,6 +175,13 @@ export interface SharedBuild {
   readonly advice: Advice;
   /** The catalog stamp the code was built against; equal to the loaded one. */
   readonly catalogStamp: string;
+  /**
+   * False when the link carried only the cards and Path — a "build-only" link
+   * whose summary, caveats and per-pick reasoning were blanked before encoding.
+   * The UI uses it to explain the missing prose rather than let it read as a
+   * build the author gave no reasons for.
+   */
+  readonly reasoningIncluded: boolean;
 }
 
 export async function decodeShare(code: string, catalog: CatalogFile): Promise<SharedBuild> {
@@ -177,6 +212,11 @@ export async function decodeShare(code: string, catalog: CatalogFile): Promise<S
 
   return {
     catalogStamp: payload.c,
+    // A build-only link blanks both of these, so their presence is what a
+    // reasoning-carrying link is. Inferred rather than flagged on the wire: the
+    // payload shape is identical either way, which is what lets one decoder read
+    // both kinds.
+    reasoningIncluded: payload.s.length > 0 || payload.k.length > 0,
     advice: {
       summary: payload.s,
       caveats: payload.k,
@@ -236,11 +276,13 @@ export function readPastedCode(text: string): string | null {
   return readShareFragment(trimmed) ?? trimmed.replace(/\s+/g, '');
 }
 
-function toTuple(pick: AdvicePick): PickTuple {
-  // Pinned travels. It is the difference between "the player insisted on this
-  // card" and "the model chose it", and dropping the flag would present one as
-  // the other -- an overstatement of what the recommendation actually is.
-  return pick.pinned ? [pick.card.spell, pick.why, 1] : [pick.card.spell, pick.why];
+function toTuple(pick: AdvicePick, includeReasoning: boolean): PickTuple {
+  // Pinned travels even in a build-only link. It is the difference between "the
+  // player insisted on this card" and "the model chose it", and dropping the
+  // flag would present one as the other -- an overstatement of what the
+  // recommendation actually is. Its `why` is dropped with the rest of the prose.
+  const why = includeReasoning ? pick.why : '';
+  return pick.pinned ? [pick.card.spell, why, 1] : [pick.card.spell, why];
 }
 
 function resolveGroup(

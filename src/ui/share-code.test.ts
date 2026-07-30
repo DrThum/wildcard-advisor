@@ -124,6 +124,58 @@ describe('encodeShare / decodeShare', () => {
     const decoded = await decodeShare(await encodeShare(advice({ path: null }), catalog), catalog);
     expect(decoded.advice.path).toBeNull();
   });
+
+  it('reports that a full link carried its reasoning', async () => {
+    const decoded = await decodeShare(await encodeShare(advice(), catalog), catalog);
+    expect(decoded.reasoningIncluded).toBe(true);
+  });
+});
+
+describe('build-only link (includeReasoning: false)', () => {
+  it('carries the same cards and Path but drops every scrap of prose', async () => {
+    const original = advice();
+    const code = await encodeShare(original, catalog, { includeReasoning: false });
+    const decoded = await decodeShare(code, catalog);
+
+    // Same loadout, resolved through the catalog exactly as a full link is.
+    expect(decoded.advice.startingAbilities.map((p) => p.card.name)).toEqual(['Frostbolt']);
+    expect(decoded.advice.abilityCards.map((p) => p.card.name)).toEqual(['Ice Lance']);
+    expect(decoded.advice.talentCards.map((p) => p.card.name)).toEqual(['Shatter']);
+    expect(decoded.advice.watchAbilities.map((p) => p.card.name)).toEqual(['Deep Freeze']);
+    expect(decoded.advice.path?.path.name).toBe('Path of Intelligence');
+
+    // But no reasoning: summary, caveats, Path why and every pick why are blank.
+    expect(decoded.advice.summary).toBe('');
+    expect(decoded.advice.caveats).toBe('');
+    expect(decoded.advice.path?.why).toBe('');
+    expect(decoded.advice.startingAbilities[0]?.why).toBe('');
+    expect(decoded.advice.watchAbilities[0]?.why).toBe('');
+    expect(decoded.reasoningIncluded).toBe(false);
+  });
+
+  it('is much shorter than the full link for the same build', async () => {
+    const original = advice();
+    const full = await encodeShare(original, catalog);
+    const compact = await encodeShare(original, catalog, { includeReasoning: false });
+    expect(compact.length).toBeLessThan(full.length);
+  });
+
+  it('keeps the pinned flag even though its reasoning is dropped', async () => {
+    const original = advice({ abilityCards: [pick(laterAbility, 'the player insisted', true)] });
+    const decoded = await decodeShare(
+      await encodeShare(original, catalog, { includeReasoning: false }),
+      catalog,
+    );
+    expect(decoded.advice.abilityCards[0]?.pinned).toBe(true);
+    expect(decoded.advice.abilityCards[0]?.why).toBe('');
+  });
+
+  it('still enforces the game’s slot rules — a shorter link is not a laxer one', async () => {
+    const code = await encodeShare(advice({ abilityCards: [pick(talent)] }), catalog, {
+      includeReasoning: false,
+    });
+    await expect(decodeShare(code, catalog)).rejects.toThrow(/cannot occupy/);
+  });
 });
 
 describe('decodeShare rejections', () => {

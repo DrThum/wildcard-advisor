@@ -115,16 +115,22 @@ export function renderAdvice(result: AdviceResult): HTMLElement {
  * "these picks had no evidence" rather than "the evidence did not travel".
  */
 export function renderSharedBuild(build: SharedBuild): HTMLElement {
-  return renderBuild(build.advice, new Map(), [
-    h('p', {
-      class: 'note',
-      text:
-        'This build was shared as a link. Every card was checked against this site’s card pool ' +
-        `(${build.catalogStamp.slice(0, 10)}) when the link was opened, so nothing here is a ` +
-        'card the server does not have. What did not travel is the shortlist it was chosen ' +
-        'from, so the per-card evidence is missing — run your own query to see that.',
-    }),
-  ]);
+  const stamp = build.catalogStamp.slice(0, 10);
+  // Both kinds are checked against the card pool identically; they differ only
+  // in whether the reasoning travelled, and the note says which one this is so
+  // the absence of "why" text reads as "it was not shared" rather than "there
+  // was none".
+  const note = build.reasoningIncluded
+    ? 'This build was shared as a link. Every card was checked against this site’s card pool ' +
+      `(${stamp}) when the link was opened, so nothing here is a card the server does not have. ` +
+      'What did not travel is the shortlist it was chosen from, so the per-card evidence is ' +
+      'missing — run your own query to see that.'
+    : 'This build was shared as a build-only link — the cards and Path, without the written ' +
+      `reasoning behind them. Every card was checked against this site’s card pool (${stamp}) ` +
+      'when the link was opened, so nothing here is a card the server does not have. Run your ' +
+      'own query to see why each card fits.';
+
+  return renderBuild(build.advice, new Map(), [h('p', { class: 'note', text: note })]);
 }
 
 function renderBuild(

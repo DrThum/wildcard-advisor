@@ -65,11 +65,13 @@ export function mountApp(root: HTMLElement): void {
   let onScreen: Advice | null = null;
 
   const shareBar = createShareBar({
-    async linkToBuild() {
+    async linkToBuild(kind) {
       if (!onScreen) throw new Error('There is no loadout on screen to link to.');
       // `loadCatalog` caches its promise, so this is the already-loaded catalog
       // in every case but the one where the player is quick off the mark.
-      const code = await encodeShare(onScreen, await loadCatalog());
+      const code = await encodeShare(onScreen, await loadCatalog(), {
+        includeReasoning: kind === 'full',
+      });
       return shareUrl(location.href, code);
     },
     async importCode(text) {
