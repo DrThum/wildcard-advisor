@@ -110,6 +110,16 @@ const suggestions: SuggestionFile = {
 
 const names = (cs: readonly { card: CatalogCard }[]) => cs.map((c) => c.card.name);
 
+/**
+ * The part of an ability list the ranking itself produced.
+ *
+ * `addGapFillers` appends need-covering abilities so the model can spend the
+ * picks the axis does not need on something the build can use. The tests below
+ * are about the ranking; the gap fillers have their own.
+ */
+const matched = <T extends { gapFiller: boolean }>(cs: readonly T[]) =>
+  cs.filter((c) => !c.gapFiller);
+
 describe('retrieve', () => {
   it('ranks on the query and leaves off-theme cards out', () => {
     const { abilities } = retrieve(index, { idea: 'frost and freezing enemies' });
@@ -119,7 +129,7 @@ describe('retrieve', () => {
   it('separates level-1 abilities out, since only they can be chosen outright', () => {
     const { startingAbilities, abilities } = retrieve(index, { idea: 'fire' });
     expect(names(startingAbilities)).toEqual(['Searing Touch']);
-    expect(names(abilities)).toEqual(['Fireball']);
+    expect(names(matched(abilities))).toEqual(['Fireball']);
   });
 
   it('treats an unknown required level as not startable, never as level 1', () => {
@@ -131,7 +141,7 @@ describe('retrieve', () => {
 
   it('separates abilities from talents, since they fill different slots', () => {
     const { abilities, talents } = retrieve(index, { idea: 'fire' });
-    expect(names(abilities)).toEqual(['Fireball']);
+    expect(names(matched(abilities))).toEqual(['Fireball']);
     expect(names(talents)).toEqual(['Improved Fireball']);
   });
 
@@ -164,7 +174,7 @@ describe('retrieve', () => {
     // Frostbolt outscores nothing here on 'shadow'; it is in because the player
     // said so, and it leads because the player's decision outranks the ranking.
     const { abilities } = retrieve(index, { idea: 'shadow', required: [2] });
-    expect(names(abilities)).toEqual(['Frostbolt', 'Shadow Word: Pain']);
+    expect(names(matched(abilities))).toEqual(['Frostbolt', 'Shadow Word: Pain']);
     expect(abilities[0]!.required).toBe(true);
     expect(abilities[0]!.score).toBe(0);
   });
@@ -182,7 +192,7 @@ describe('retrieve', () => {
 
   it('honours the limit per family', () => {
     const { abilities } = retrieve(index, { idea: 'frost', limit: 1 });
-    expect(abilities).toHaveLength(1); // two match; only one is handed on
+    expect(matched(abilities)).toHaveLength(1); // two match; only one is handed on
   });
 });
 
@@ -196,7 +206,8 @@ describe('retrieve and the player-pick prior', () => {
       suggestions,
     });
     // Frostbolt itself is present only because it is build-defining.
-    expect(names(abilities)).toEqual(['Frostbolt', 'Shadow Word: Pain']);
+    expect(names(matched(abilities))).toEqual(['Frostbolt', 'Shadow Word: Pain']);
+    // Fireball covers no need, so nothing can put it on the list at all.
     expect(names(abilities)).not.toContain('Fireball');
   });
 
@@ -465,11 +476,17 @@ describe('utility candidates', () => {
   it('offers cards the query never matched, which is the whole point', () => {
     // Nothing in "frost and freezing enemies" will ever retrieve a mana
     // talent, and the build still wants one.
-    const { utilityAbilities, utilityTalents } = retrieve(utilityIndex, {
-      idea: 'frost and freezing enemies',
-    });
-    expect(names(utilityAbilities)).toContain('Evocation');
+    const { utilityTalents } = retrieve(utilityIndex, { idea: 'frost and freezing enemies' });
     expect(names(utilityTalents)).toContain('Precision');
+  });
+
+  it('does not repeat an ability offered to the loadout as a gap filler', () => {
+    // Evocation is now on the ability shortlist, where it can actually be
+    // slotted. Listing it again as a lucky roll would be the same card twice
+    // under two framings -- and it is still watchlistable from there.
+    const { abilities, utilityAbilities } = retrieve(utilityIndex, { idea: 'frost' });
+    expect(names(abilities)).toContain('Evocation');
+    expect(names(utilityAbilities)).not.toContain('Evocation');
   });
 
   it('never repeats a card the shortlist already offers', () => {
@@ -482,9 +499,9 @@ describe('utility candidates', () => {
   });
 
   it('reports the needs each candidate covers', () => {
-    const { utilityAbilities } = retrieve(utilityIndex, { idea: 'frost' });
-    const evocation = utilityAbilities.find((c) => c.card.name === 'Evocation');
-    expect(evocation?.utilities).toEqual(['resource']);
+    const { utilityTalents } = retrieve(utilityIndex, { idea: 'frost' });
+    const precision = utilityTalents.find((c) => c.card.name === 'Precision');
+    expect(precision?.utilities).toEqual(['accuracy']);
   });
 
   it('populates utilities on shortlisted candidates too', () => {
@@ -521,6 +538,134 @@ describe('utility candidates', () => {
     // letting it into inference would drown the signal it complements.
     const themed = retrieve(utilityIndex, { idea: 'frost' });
     expect(themed.theme.themes).toEqual(['frost']);
+  });
+});
+
+/**
+ * Gap fillers: the ability picks that are not the build's axis.
+ *
+ * The prompt asks for only 3-5 of the ten guaranteed abilities to be the theme
+ * itself, which the model can only obey with cards it was shown -- and text
+ * membership guarantees it was shown nothing else. A frost query retrieves
+ * frost, so without these the ability list argues for exactly the loadout the
+ * instruction exists to prevent.
+ */
+describe('gap fillers', () => {
+  const GAPS: CatalogCard[] = [
+    card({
+      spell: 30,
+      name: 'Icy Veins',
+      description: 'Hastens your frost spellcasting.',
+      tags: ['Ability School: Frost'],
+    }),
+    card({
+      spell: 31,
+      name: 'Mana Spring',
+      description: 'Restores mana to you over 10 sec.',
+    }),
+    card({
+      spell: 32,
+      name: 'Sprint',
+      description: 'Increases your movement speed by 70%.',
+    }),
+    card({
+      spell: 33,
+      name: 'Dash',
+      description: 'Increases your movement speed by 50%. Requires Cat Form.',
+      requiresForms: ['Cat Form'],
+    }),
+    card({
+      spell: 34,
+      name: 'Second Wind',
+      description: 'Heals you for 10% of your health.',
+      requiredLevel: 1,
+    }),
+    card({
+      spell: 35,
+      name: 'Deep Freeze',
+      description: 'Stuns the target for 5 sec.',
+      families: ['TALENT'],
+    }),
+  ];
+  const gapIndex = buildIndex({ ...catalog, cards: [...CARDS, ...GAPS] });
+  const fillers = (cs: readonly { gapFiller: boolean; card: CatalogCard }[]) =>
+    names(cs.filter((c) => c.gapFiller));
+
+  it('offers need-covering abilities the query never matched', () => {
+    const { abilities } = retrieve(gapIndex, { idea: 'frost' });
+    expect(fillers(abilities)).toContain('Mana Spring');
+    expect(fillers(abilities)).toContain('Sprint');
+  });
+
+  it('marks them, since they are on the list for coverage and not for fit', () => {
+    const { abilities } = retrieve(gapIndex, { idea: 'frost' });
+    const icyVeins = abilities.find((c) => c.card.name === 'Icy Veins');
+    // A card that matched the query and covers a need is there on its own
+    // merits, and must not be presented as a compromise pick.
+    expect(icyVeins?.gapFiller).toBe(false);
+  });
+
+  it('routes a level-1 filler to the starting group and no further', () => {
+    // The two ability groups are separate slots: covering a need does not make
+    // a card choosable outright, or stop one from being.
+    const { startingAbilities, abilities } = retrieve(gapIndex, { idea: 'frost' });
+    expect(fillers(startingAbilities)).toContain('Second Wind');
+    expect(names(abilities)).not.toContain('Second Wind');
+  });
+
+  it('never offers a form-gated card as a filler', () => {
+    // A filler that costs a second pick to unlock is not filling a gap.
+    const { abilities, startingAbilities } = retrieve(gapIndex, { idea: 'frost' });
+    expect(names([...abilities, ...startingAbilities])).not.toContain('Dash');
+  });
+
+  it('leaves the talent list alone', () => {
+    // A talent modifies abilities the character holds, so an off-axis talent
+    // modifies cards this loadout mostly will not have.
+    const { talents } = retrieve(gapIndex, { idea: 'frost' });
+    expect(talents.every((c) => !c.gapFiller)).toBe(true);
+  });
+
+  it('does not fill a need the shortlist already covers', () => {
+    // Frost Nova and Frostbolt are on the list on their own merits and already
+    // bring control; a third control card would spend a pick on nothing.
+    const { abilities } = retrieve(gapIndex, { idea: 'frost and freezing enemies' });
+    const covered = abilities.filter((c) => c.utilities.includes('control'));
+    expect(covered.every((c) => !c.gapFiller)).toBe(true);
+  });
+
+  it('puts a wrong-school filler behind one the build can use', () => {
+    // Both cover haste. A frost caster will never fire Auto shot, and the
+    // theme data says so -- this is the one thing it can say about a card that
+    // is not on the axis.
+    const RANGED = card({
+      spell: 36,
+      name: 'Auto shot',
+      description: 'Increases your ranged weapon damage. Increases attack speed.',
+    });
+    const rangedIndex = buildIndex({ ...catalog, cards: [...CARDS, ...GAPS, RANGED] });
+    const { abilities } = retrieve(rangedIndex, { idea: 'frost' });
+    const filler = names(abilities.filter((c) => c.gapFiller));
+    expect(filler.indexOf('Sprint')).toBeLessThan(filler.indexOf('Auto shot'));
+  });
+
+  it('still offers a wrong-school filler when nothing else covers the need', () => {
+    // Demoted, not dropped: a card the theme data merely disagrees with beats
+    // leaving the need uncovered, and the model is told to judge it itself.
+    const ONLY = card({
+      spell: 37,
+      name: 'Bloodrage',
+      description: 'Generates rage. Increases your melee weapon damage.',
+    });
+    const onlyIndex = buildIndex({ ...catalog, cards: [...CARDS, ONLY] });
+    const { abilities } = retrieve(onlyIndex, { idea: 'frost' });
+    expect(names(abilities.filter((c) => c.gapFiller))).toContain('Bloodrage');
+  });
+
+  it('adds none when the query matched nothing at all', () => {
+    const { abilities, startingAbilities } = retrieve(gapIndex, { idea: 'xyzzy nonexistent' });
+    expect(abilities).toEqual([]);
+    expect(startingAbilities).toEqual([]);
   });
 });
 

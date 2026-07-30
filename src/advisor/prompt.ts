@@ -12,6 +12,26 @@
  * the entire part of a build the player decides. That is the deliverable, and
  * nothing about the random grants may be dressed up as a second one.
  *
+ * ## Coherence is an axis, not a quota of on-theme cards
+ *
+ * The model's own instinct, left alone, is to spend all ten ability picks on
+ * the axis: ten frost spells for a frost build. That reads well and plays
+ * badly, because the ten guaranteed abilities are the only ones the build can
+ * count on, and a character with no escape, no sustain and no interrupt does
+ * not get to cast the tenth frost spell. So the ability picks carry a budget
+ * (`THEME_ABILITIES_MIN`/`MAX`) and the rest are told to fill what the axis
+ * leaves open, chosen off the `covers:` field the candidate lines already
+ * carry. Talents get the opposite instruction and no budget at all: a talent
+ * modifies abilities the character holds, so off-axis talents modify cards this
+ * loadout mostly will not have.
+ *
+ * The gap-fillers come from the *ability* lists, not the UTILITY list, which is
+ * watchlist-only in the prompt and rejected in the loadout groups by
+ * `parseAdvice()`. The distinction is not cosmetic: utility candidates were
+ * selected for covering a need without having to match the request at all,
+ * while an ability-list card that happens to cover one was ranked for the
+ * request first.
+ *
  * ## ...and a watchlist, which is a different kind of claim
  *
  * 26 of a build's 30 abilities and all 25 talents arrive by dice the player
@@ -110,6 +130,25 @@ export const TALENT_CARD_PICKS = SLOTS.talentNormal + SLOTS.talentGolden;
  */
 export const WATCH_ABILITIES = 12;
 export const WATCH_TALENTS = 12;
+
+/**
+ * How many of the ten guaranteed abilities should be the theme's payload.
+ *
+ * The other six are for what the theme is not: staying alive, keeping a
+ * resource up, closing or breaking distance, landing a cast. Confirmed with the
+ * player 2026-07-30 — left to itself the model spends all ten picks on the axis
+ * and produces a build that cannot function.
+ *
+ * A range rather than a number because the right count depends on the axis: a
+ * caster's rotation is two or three spells and the rest is upkeep, while a
+ * feral build spends a pick on the form before it casts anything.
+ *
+ * Abilities only. Talents have no such budget: a talent modifies abilities the
+ * character already has, so an off-axis talent modifies cards this loadout will
+ * mostly never hold, and the more of them sit on the axis the better.
+ */
+export const THEME_ABILITIES_MIN = 3;
+export const THEME_ABILITIES_MAX = 5;
 
 /**
  * Description budget per candidate, in characters.
@@ -218,6 +257,11 @@ function renderCandidate(candidate: Candidate, showTags = true): string {
 
   const parts = [`[${card.spell}] ${card.name}`];
   if (candidate.required) parts.push('BUILD-DEFINING — must be picked');
+  // Said on the line as well as in the section header, because the header is a
+  // hundred lines up by the time the model reaches these and the distinction is
+  // the whole reason they are on the list: a gap filler is here for what it
+  // covers, not because it fits the request.
+  if (candidate.gapFiller) parts.push('gap filler — offered for coverage, not for fit');
   // Prerequisites lead the rest of the line because they are the only facts here
   // that can make a pick *wrong* rather than merely suboptimal. Everything below
   // -- rarity, theme, covers, co-picks -- ranks candidates that all work.
@@ -366,15 +410,35 @@ function systemPrompt(withPath: boolean): string {
     '- Be concrete and brief. One or two sentences per pick.',
     '',
     'Build for coherence, not for sixteen individually good cards:',
-    '- Commit to ONE axis and make the whole loadout serve it. For casters that',
+    '- Commit to ONE axis and let the whole loadout serve it. For casters that',
     '  means keeping to a school of magic; for melee a damage style such as',
     '  physical or bleeds; for a tank ONE mitigation stat — armor, or dodge, or',
     '  block — never a spread across all of them. A loadout that hedges across',
     '  three axes is worse than a narrower one, because only 16 cards are chosen',
     '  and everything else the character gets is random.',
-    '- Talents are where coherence is won or lost. Prefer talents that serve the',
-    '  same axis as the abilities you picked, and say which ability each one is',
-    '  there to support.',
+    '- Coherence is about the axis, NOT about spending every pick on it. The ten',
+    `  abilities you choose (${String(STARTING_ABILITIES)} starting + ${String(ABILITY_CARD_PICKS)} slotted) are the only ones the`,
+    '  build is guaranteed, and a character that casts nothing but its axis dies,',
+    '  runs dry, or never reaches the target. So:',
+    `  * ${String(THEME_ABILITIES_MIN)} to ${String(THEME_ABILITIES_MAX)} of the ten are the axis itself — the damage or healing the`,
+    '    build is for, plus any form or weapon those cards require.',
+    '  * The rest fill the gaps that axis leaves: survival, resource sustain,',
+    '    mobility, an interrupt or a way to break out of control, enough hit to',
+    '    land. Take them from the STARTING and ABILITY CARD lists, where the',
+    '    "covers:" field names what each card supplies. Do NOT take them from the',
+    '    UTILITY list — those are watchlist-only.',
+    '  * Choose each gap-filler for what THIS loadout lacks, and say which gap it',
+    '    fills. If the axis cards already supply it, spend the pick elsewhere: a',
+    '    build whose damage cards already heal does not need another heal.',
+    '  A seventh on-axis ability is worth much less than the first way to survive',
+    '  a pull, because the random grants from level 10 to 60 hand out on-axis',
+    '  cards for free and hand out nothing reliably.',
+    '- TALENTS are the opposite, and are where coherence is won or lost. A talent',
+    '  modifies abilities the character already has, so an off-axis talent mostly',
+    `  does nothing here. Put as many of the ${String(TALENT_CARD_PICKS)} on the axis as the list allows —`,
+    '  the closer the fit, the better the pick — and say which ability each one is',
+    '  there to support. Only reach off-axis when the talent list genuinely has',
+    '  nothing left that fits, and say so when you do.',
     '- Candidate lines carry a "theme:" field naming the axes that card sits on.',
     '  Use it. Some cards sit on two — Ascension has hybrid melee schools such as',
     '  Froststrike and Shadowstrike — and those are the ones that bridge a weapon',
@@ -431,9 +495,7 @@ function systemPrompt(withPath: boolean): string {
     '  "startingAbilities": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "abilityCards": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "talentCards": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
-    ...(withPath
-      ? ['  "path": {"spell": 123, "name": "Exact Name", "why": "..."},']
-      : []),
+    ...(withPath ? ['  "path": {"spell": 123, "name": "Exact Name", "why": "..."},'] : []),
     '  "watchAbilities": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "watchTalents": [{"spell": 123, "name": "Exact Name", "why": "..."}],',
     '  "caveats": "anything the player should know, or an empty string"',
@@ -585,10 +647,20 @@ export function buildPrompt(request: AdviceRequest): ChatMessage[] {
     );
   }
 
+  // Explained once, above the first list that can contain them, because both
+  // ability lists carry them and the meaning is the same in each.
+  const gapFillers = [...retrieval.startingAbilities, ...retrieval.abilities].some(
+    (c) => c.gapFiller,
+  )
+    ? '\nLines marked "gap filler" did not match the request. They are on the list because of what' +
+      ' they cover, and they are what the picks beyond the axis are for — pick the ones filling a' +
+      ' gap this loadout actually has, and ignore the rest.'
+    : '';
+
   sections.push(
     `Candidate STARTING abilities (${String(retrieval.startingAbilities.length)}), available at` +
       ` level ${String(STARTING_ABILITY_LEVEL)}, best match first. Only these may be chosen` +
-      ` outright:\n${renderCandidates(retrieval.startingAbilities)}`,
+      ` outright:${gapFillers}\n${renderCandidates(retrieval.startingAbilities)}`,
   );
   sections.push(
     `Candidate ABILITY cards (${String(retrieval.abilities.length)}), best match first. These are` +

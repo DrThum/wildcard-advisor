@@ -40,6 +40,7 @@ function candidate(c: CatalogCard, required = false): Candidate {
     matchedTags: [],
     coPick: 0,
     scarcity: 0,
+    gapFiller: false,
     themes: [],
     utilities: [],
     onTheme: 0,

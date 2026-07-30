@@ -54,6 +54,7 @@ function candidate(overrides: Partial<Candidate> = {}): Candidate {
     utilities: [],
     onTheme: 0,
     required: false,
+    gapFiller: false,
     ...overrides,
   };
 }

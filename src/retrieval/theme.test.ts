@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ThemeId } from '../domain/themes.ts';
-import { deriveBuildTheme, themeFit, themesFromTerms } from './theme.ts';
+import { deriveBuildTheme, themeConflict, themeFit, themesFromTerms } from './theme.ts';
 import { tokenize } from './text.ts';
 
 const noGroups: readonly (readonly { themes: readonly ThemeId[]; score: number }[])[] = [];
@@ -146,5 +146,41 @@ describe('themeFit', () => {
 
   it('scores nothing at all when there is no theme', () => {
     expect(themeFit({ themes: [], source: 'none' }, ['frost'])).toBe(0);
+  });
+});
+
+describe('themeConflict', () => {
+  const frost = { themes: ['frost' as const], source: 'idea' as const };
+
+  it('separates the wrong school from no school at all', () => {
+    // The distinction themeFit cannot make, and the only reason this exists: a
+    // frost caster will never fire Auto shot, and can always use Blink.
+    expect(themeConflict(frost, ['physical'])).toBe(true);
+    expect(themeConflict(frost, [])).toBe(false);
+  });
+
+  it('clears a card sharing either half of a hybrid', () => {
+    const hybrid = { themes: ['physical' as const, 'shadow' as const], source: 'idea' as const };
+    expect(themeConflict(hybrid, ['shadow'])).toBe(false);
+    // Ascension's hybrid strikes carry both schools, which is what bridges the
+    // two halves of a build like this.
+    expect(themeConflict(hybrid, ['physical', 'frost'])).toBe(false);
+  });
+
+  it('finds no conflict when the build is on no school', () => {
+    // A bleed build is physical anyway, and an armor card conflicts with
+    // nothing -- neither is an alternative to a school.
+    const bleed = { themes: ['bleed' as const], source: 'idea' as const };
+    const armor = { themes: ['armor' as const], source: 'idea' as const };
+    expect(themeConflict(bleed, ['fire'])).toBe(false);
+    expect(themeConflict(armor, ['physical'])).toBe(false);
+  });
+
+  it('finds no conflict in a card carrying only non-school axes', () => {
+    expect(themeConflict(frost, ['armor', 'bleed'])).toBe(false);
+  });
+
+  it('finds no conflict when there is no theme', () => {
+    expect(themeConflict({ themes: [], source: 'none' }, ['physical'])).toBe(false);
   });
 });

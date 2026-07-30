@@ -28,7 +28,7 @@
  * spends the prior on noise.
  */
 
-import { THEME_ALIASES, type ThemeId } from '../domain/themes.ts';
+import { THEME_ALIASES, themeGroup, type ThemeId } from '../domain/themes.ts';
 import { tokenize } from './text.ts';
 
 /**
@@ -204,4 +204,30 @@ export function deriveBuildTheme(input: ThemeInput): BuildTheme {
 export function themeFit(theme: BuildTheme, themes: readonly ThemeId[]): number {
   if (theme.themes.length === 0) return 0;
   return theme.themes.some((t) => themes.includes(t)) ? 1 : 0;
+}
+
+/**
+ * Does this card sit on a *different* school from the build's?
+ *
+ * The distinction `themeFit` cannot make: it scores an unlabelled card and a
+ * card from the wrong school identically at zero, which is right for ranking
+ * the shortlist — absence of a label is absence of evidence, and nothing is
+ * dropped for being off-theme. But when retrieval is *choosing what to add* to a
+ * list (see `addGapFillers`), the two are not the same. Auto shot is labelled
+ * Physical and a frost caster will never fire it; Blink carries no label at all
+ * and any build can use it. Offering the first ahead of the second is the one
+ * case where the theme data has something to say about a card that is not on the
+ * axis.
+ *
+ * Schools only, and both sides must have one. Bleed, poison and the mitigation
+ * stats are not alternatives to a school — a bleed build is physical, and an
+ * armor card conflicts with nothing — so a build with no school axis has no
+ * school to conflict with and this is always false.
+ */
+export function themeConflict(theme: BuildTheme, themes: readonly ThemeId[]): boolean {
+  const buildSchools = theme.themes.filter((t) => themeGroup(t) === 'school');
+  if (buildSchools.length === 0) return false;
+  const cardSchools = themes.filter((t) => themeGroup(t) === 'school');
+  if (cardSchools.length === 0) return false;
+  return !cardSchools.some((t) => buildSchools.includes(t));
 }

@@ -40,6 +40,17 @@
  * ranked list, or the group with the smallest pool comes back empty -- only 82
  * of 1,311 ability cards are level-1 available, so a single text-ranked ability
  * list would usually contain no legal starting pick at all.
+ *
+ * ## What the query cannot ask for
+ *
+ * Three things reach a shortlist without matching the text, and all three are
+ * the same argument: a shortlist that cannot express a valid answer is worse
+ * than a longer one. Form granters, because "Cat Form" is none of the words a
+ * player types for a feral build. Gap fillers, because the prompt asks for only
+ * 3-5 of the ten guaranteed abilities to be the build's axis and text
+ * membership offers nothing else (see `addGapFillers`). And the utility lists,
+ * for the watchlist, because a build's need for mana back has nothing to do
+ * with what the player typed.
  */
 
 import type { CatalogCard, CatalogFile } from '../data/catalog-data.ts';
@@ -48,7 +59,7 @@ import { cardScarcity, isStartingAbility } from '../domain/cards.ts';
 import { cardThemes, type ThemeId } from '../domain/themes.ts';
 import { variantFamily } from '../domain/requirements.ts';
 import { cardUtilities, type UtilityId } from '../domain/utility.ts';
-import { deriveBuildTheme, themeFit, type BuildTheme } from './theme.ts';
+import { deriveBuildTheme, themeConflict, themeFit, type BuildTheme } from './theme.ts';
 import { tokenize } from './text.ts';
 
 /**
@@ -155,6 +166,42 @@ const UTILITY_LIMIT = 18;
  * the only shape that lets the model pick the needs this build actually has.
  */
 const UTILITY_PER_NEED = 2;
+
+/**
+ * Need-covering cards added to each *ability* shortlist, beyond `limit`.
+ *
+ * The prompt asks for only 3–5 of the ten guaranteed abilities to be the
+ * build's axis, and the other five to seven to cover what the axis leaves open
+ * — survival, resource sustain, mobility, an interrupt, enough hit to land (see
+ * `THEME_ABILITIES_MIN` in `advisor/prompt.ts`). The model can only do that with
+ * cards it was shown, and the shortlist above cannot supply them: membership
+ * there is decided by the text score, so for "a frost mage that freezes
+ * everything" every ability on the list is a frost spell and the whole list
+ * argues for the loadout the instruction exists to prevent.
+ *
+ * So these are injected the way form granters are, from the pool of cards
+ * covering a need regardless of what the query matched, and for the same reason:
+ * a shortlist that cannot express a valid answer is the failure, and a handful
+ * of extra lines is the cheap fix. Six per group is enough to cover the gap
+ * picks with room to choose between them, against ten guaranteed abilities.
+ *
+ * Abilities only, and deliberately. A talent modifies abilities the character
+ * already holds, so an off-axis talent modifies cards this loadout mostly will
+ * not have — the talent shortlist wants to be as on-axis as it can be, and the
+ * off-axis needs are already served for talents by the watchlist lists.
+ */
+const GAP_FILLERS = 6;
+
+/**
+ * Gap fillers per need, counting what the shortlist already covers.
+ *
+ * The same argument as `UTILITY_PER_NEED`, applied to a list that is not empty
+ * to begin with: the point is coverage across needs, and a need the on-theme
+ * cards already supply twice does not want a third card spending a slot on it.
+ * Seeding the count from the shortlist is what makes "if the axis cards already
+ * supply it, spend the pick elsewhere" answerable from the list the model sees.
+ */
+const GAP_FILLER_PER_NEED = 2;
 
 interface Doc {
   readonly card: CatalogCard;
@@ -297,6 +344,16 @@ export interface Candidate {
   readonly onTheme: number;
   /** The player marked this build-defining. It must survive into the loadout. */
   readonly required: boolean;
+  /**
+   * Added by `addGapFillers` to cover a need the shortlist left open, rather
+   * than because the query matched it.
+   *
+   * A card can be both: one that matched the query and covers a need is in the
+   * shortlist on its own merits and is never marked. So this says "here because
+   * of what it covers", which is what the prompt has to tell the model and what
+   * the UI would have to say to explain an off-theme card in a themed list.
+   */
+  readonly gapFiller: boolean;
 }
 
 export interface RetrievalResult {
@@ -465,6 +522,11 @@ export function retrieve(index: CardIndex, query: RetrievalQuery): RetrievalResu
     ranked.abilities.length === 0 &&
     ranked.talents.length === 0;
 
+  // After the form granters, so a granted form counts as coverage the loadout
+  // already has, and before `shortlisted`, so a card offered as a slottable gap
+  // filler is not offered again as a lucky roll.
+  if (!empty) addGapFillers(ranked, utilityAbilities, theme);
+
   const shortlisted = new Set(
     [...ranked.startingAbilities, ...ranked.abilities, ...ranked.talents].map((c) => c.card.spell),
   );
@@ -603,6 +665,7 @@ function toCandidate(s: Scored, top: number, theme: BuildTheme): Candidate {
     utilities: s.doc.utilities,
     onTheme: themeFit(theme, s.doc.themes),
     required: s.required,
+    gapFiller: false,
   };
 }
 
@@ -680,14 +743,97 @@ function addFormGranters(
   const already = new Set(shortlisted.map((c) => c.card.spell));
 
   for (const form of needed) {
-    const granter = available.find(
-      (c) => c.card.grantsForm === form && !already.has(c.card.spell),
-    );
+    const granter = available.find((c) => c.card.grantsForm === form && !already.has(c.card.spell));
     if (!granter) continue; // Dire Bear Form has no granting card in the pool.
     already.add(granter.card.spell);
     if (!granter.card.families.includes('DEFAULT')) ranked.talents.push(granter);
     else if (isStartingAbility(granter.card)) ranked.startingAbilities.push(granter);
     else ranked.abilities.push(granter);
+  }
+}
+
+/**
+ * Adds the abilities the build needs for reasons that are not its axis.
+ *
+ * The counterpart to `applyThemeQuota`, and the reason both are needed: the
+ * quota guarantees the model is offered enough on-theme cards to build a
+ * coherent loadout, and this guarantees it is offered enough off-theme ones to
+ * build a *playable* one. Neither is expressible as a weight — these cards
+ * score zero on the query by construction, so no prior can lift them, exactly
+ * as with the utility lists and the form granters.
+ *
+ * Selection is coverage, not ranking. The `used` map starts from the needs the
+ * group's shortlist already covers, so a build whose frost cards already slow
+ * and shield gets fillers for the needs it is actually missing rather than two
+ * more of what it has. Within that, the ordinary priors decide, which means an
+ * on-theme card covering a need still leads — the pick that costs nothing.
+ *
+ * Two exclusions. Form-gated cards are skipped: a filler that costs a second
+ * pick to unlock is not filling a gap, it is opening one. Variant siblings of a
+ * card already in the group are skipped for the reason `collapseVariants` gives
+ * — it is the same spell, and a second copy adds nothing.
+ *
+ * Appended rather than merged into the ranking, so "best match first" stays
+ * true of the list the model reads: these matched nothing, and they belong
+ * after the cards that did.
+ */
+function addGapFillers(
+  ranked: {
+    startingAbilities: Candidate[];
+    abilities: Candidate[];
+    talents: Candidate[];
+  },
+  pool: readonly Scored[],
+  theme: BuildTheme,
+): void {
+  const top = pool.reduce((max, s) => Math.max(max, s.text), 0);
+  // Wrong-school cards go last rather than out. A frost caster has no use for
+  // Auto shot's ranged haste, but the pool for a given need can be thin, and a
+  // card the theme data merely disagrees with is still a card — dropping it
+  // could leave a need uncovered on the strength of a label. Demoting costs it
+  // nothing when better options exist, which is the whole difference.
+  const available = pool
+    .map((s) => toCandidate(s, top, theme))
+    .sort(
+      (a, b) =>
+        Number(themeConflict(theme, a.themes)) - Number(themeConflict(theme, b.themes)) ||
+        priors(b) - priors(a),
+    );
+
+  const already = new Set(
+    [...ranked.startingAbilities, ...ranked.abilities, ...ranked.talents].map((c) => c.card.spell),
+  );
+
+  // The two ability groups are filled separately because they are separate
+  // slots: an ability that is not available at level 1 cannot be one of the four
+  // chosen outright, however well it covers a need.
+  for (const [group, starting] of [
+    [ranked.startingAbilities, true],
+    [ranked.abilities, false],
+  ] as const) {
+    const used = new Map<UtilityId, number>();
+    const families = new Set<string>();
+    for (const c of group) {
+      for (const u of c.utilities) used.set(u, (used.get(u) ?? 0) + 1);
+      families.add(variantFamily(c.card));
+    }
+
+    let added = 0;
+    for (const candidate of available) {
+      if (added >= GAP_FILLERS) break;
+      const { card } = candidate;
+      if (already.has(card.spell)) continue;
+      if (isStartingAbility(card) !== starting) continue;
+      if (card.requiresForms.length > 0) continue;
+      if (families.has(variantFamily(card))) continue;
+      if (!candidate.utilities.some((u) => (used.get(u) ?? 0) < GAP_FILLER_PER_NEED)) continue;
+
+      for (const u of candidate.utilities) used.set(u, (used.get(u) ?? 0) + 1);
+      families.add(variantFamily(card));
+      already.add(card.spell);
+      group.push({ ...candidate, gapFiller: true });
+      added++;
+    }
   }
 }
 

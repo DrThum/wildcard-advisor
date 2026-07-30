@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
-import { buildPrompt, describeForPrompt } from './prompt.ts';
+import {
+  THEME_ABILITIES_MAX,
+  THEME_ABILITIES_MIN,
+  buildPrompt,
+  describeForPrompt,
+} from './prompt.ts';
 import { NO_THEME } from '../retrieval/theme.ts';
 
 function card(partial: Partial<CatalogCard> & { spell: number; name: string }): CatalogCard {
@@ -36,6 +41,7 @@ function candidate(partial: Partial<Candidate> & { card: CatalogCard }): Candida
     utilities: [],
     onTheme: 0,
     required: false,
+    gapFiller: false,
     ...partial,
   };
 }
@@ -52,6 +58,12 @@ const fireBlast = card({
   name: 'Fire Blast',
   requiredLevel: 1,
   description: 'Blasts the enemy for $s1 Fire damage.',
+});
+
+const evocation = card({
+  spell: 12051,
+  name: 'Evocation',
+  description: 'Restores 60% of your total mana.',
 });
 
 const piercingIce = card({
@@ -124,7 +136,9 @@ describe('describeForPrompt', () => {
     expect(describeForPrompt('@req:300036@ Increases your hit chance.')).toBe(
       'Increases your hit chance.',
     );
-    expect(describeForPrompt('Grants Strength. @s:986203:0@ @s:986202:0@')).toBe('Grants Strength.');
+    expect(describeForPrompt('Grants Strength. @s:986203:0@ @s:986202:0@')).toBe(
+      'Grants Strength.',
+    );
   });
 
   it('leaves a marker alone when its payload is prose, not an id', () => {
@@ -288,6 +302,48 @@ describe('the prompt and build coherence', () => {
     // The tank case is the one the player named specifically: pick one
     // mitigation stat rather than spreading across all of them.
     expect(system).toMatch(/armor.*dodge.*block/is);
+  });
+
+  it('budgets only part of the ability picks for the axis itself', () => {
+    // The failure this exists to stop: ten picks of the same axis, and a build
+    // with no way to stay alive, keep a resource up or reach the target.
+    const system = buildPrompt({ idea: 'frost', retrieval })[0]!.content;
+    expect(system).toContain(
+      `${String(THEME_ABILITIES_MIN)} to ${String(THEME_ABILITIES_MAX)} of the ten`,
+    );
+    expect(system).toMatch(/the rest fill the gaps/i);
+  });
+
+  it('sends the gap-fillers to the ability lists, not the watchlist-only utility list', () => {
+    const system = buildPrompt({ idea: 'frost', retrieval })[0]!.content;
+    expect(system).toMatch(/do not take them from the\s+UTILITY list/i);
+  });
+
+  it('gives talents no such budget and asks for as many on-axis as the list allows', () => {
+    // A talent modifies abilities the character holds, so the argument for
+    // breadth in the ability picks is an argument against it here.
+    const system = buildPrompt({ idea: 'frost', retrieval })[0]!.content;
+    expect(system).toMatch(/as many of the 6 on the axis as the list allows/i);
+  });
+
+  it('marks a gap filler on its line and explains what the marker means', () => {
+    // Retrieval appends these because the query could never have retrieved
+    // them; the model has to know they are here for coverage, not for fit.
+    const withFiller: RetrievalResult = {
+      ...retrieval,
+      abilities: [
+        candidate({ card: frostNova }),
+        candidate({ card: evocation, gapFiller: true, utilities: ['resource'] }),
+      ],
+    };
+    const text = userText(buildPrompt({ idea: 'frost', retrieval: withFiller }));
+    expect(text).toMatch(/\[12051\] Evocation \| gap filler/);
+    expect(text).toMatch(/did not match the request/i);
+  });
+
+  it('says nothing about gap fillers when there are none', () => {
+    const text = userText(buildPrompt({ idea: 'frost', retrieval }));
+    expect(text).not.toMatch(/gap filler/i);
   });
 
   it('tells the model that sharing a theme is not an interaction', () => {
