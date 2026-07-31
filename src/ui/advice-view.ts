@@ -348,7 +348,7 @@ function renderPick(
       // nothing about power -- only whether this slot is filled or still to buy.
       badge
         ? h('span', {
-            class: `pick-owned ${badge.owned ? 'owned' : 'to-acquire'}`,
+            class: `pick-owned ${badge.owned ? (badge.golden ? 'owned golden' : 'owned') : 'to-acquire'}`,
             text: badge.text,
           })
         : null,

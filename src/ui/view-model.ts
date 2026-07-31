@@ -233,6 +233,15 @@ export interface OwnershipBadge {
   readonly text: string;
   /** True when it says the player has the card; false when it is still to get. */
   readonly owned: boolean;
+  /**
+   * True only when the ownership being asserted is of the *golden* copy.
+   *
+   * The one thing the styling may key on: gold is the golden grade's colour, so
+   * a card owned merely in normal must not be painted gold or it reads as owned
+   * in golden -- a claim the player does not hold. Meaningless when `owned` is
+   * false.
+   */
+  readonly golden: boolean;
 }
 
 export interface SlottedView {
@@ -282,8 +291,8 @@ export function slotOwnership(
   const has = grade === 'GOLDEN' ? state.golden : state.normal;
   const suffix = grade === 'GOLDEN' ? ' (golden)' : '';
   return has
-    ? { text: `Owned${suffix}`, owned: true }
-    : { text: `Still to acquire${suffix}`, owned: false };
+    ? { text: `Owned${suffix}`, owned: true, golden: grade === 'GOLDEN' }
+    : { text: `Still to acquire${suffix}`, owned: false, golden: false };
 }
 
 /**
@@ -294,30 +303,36 @@ export function slotOwnership(
  * owns the card, because then they can slot it outright instead of waiting for
  * the grant. Golden is surfaced when held because it is the scarcer copy and the
  * one worth spending a golden slot on.
+ *
+ * Starting abilities are exempt, exactly as in the picker: every player owns
+ * them by the level-1 baseline, so the mark would be noise -- and worse, the
+ * baseline records them owned in *both* grades, so an unowned level-1 ability
+ * would otherwise show a false "Owned (golden)". The baseline seeds them for the
+ * slot optimiser; it must not speak through a badge that claims a card the
+ * player does not hold.
  */
 export function watchOwnership(
   card: CatalogCard,
   owned: OwnedCollection | null,
 ): OwnershipBadge | null {
-  if (!owned) return null;
+  if (!owned || isStartingAbility(card)) return null;
   const state = ownershipState(card, owned);
-  if (state.golden) return { text: 'Owned (golden)', owned: true };
-  if (state.normal) return { text: 'Owned', owned: true };
+  if (state.golden) return { text: 'Owned (golden)', owned: true, golden: true };
+  if (state.normal) return { text: 'Owned', owned: true, golden: false };
   return null;
 }
 
 /**
  * The badge for a card in the build-defining picker, or null.
  *
- * Same "you have it" hint as the watchlist, but starting abilities are exempt:
- * every player owns them in both grades by the level-1 baseline, so a badge
- * there is noise on every single level-1 card.
+ * The same "you have it" hint as the watchlist, and the same rules -- including
+ * the starting-ability exemption, which now lives in `watchOwnership` itself, so
+ * this is a plain delegation.
  */
 export function pickerOwnership(
   card: CatalogCard,
   owned: OwnedCollection | null,
 ): OwnershipBadge | null {
-  if (!owned || isStartingAbility(card)) return null;
   return watchOwnership(card, owned);
 }
 

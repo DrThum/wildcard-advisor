@@ -380,10 +380,12 @@ describe('slotOwnership', () => {
     expect(slotOwnership(card({ spell: 116 }), 'GOLDEN', collection)).toEqual({
       text: 'Still to acquire (golden)',
       owned: false,
+      golden: false,
     });
     expect(slotOwnership(card({ spell: 116 }), 'NORMAL', collection)).toEqual({
       text: 'Owned',
       owned: true,
+      golden: false,
     });
   });
 
@@ -392,6 +394,7 @@ describe('slotOwnership', () => {
     expect(slotOwnership(card({ spell: 116 }), 'GOLDEN', collection)).toEqual({
       text: 'Owned (golden)',
       owned: true,
+      golden: true,
     });
   });
 });
@@ -406,12 +409,28 @@ describe('watchOwnership', () => {
     expect(watchOwnership(card({ spell: 116 }), collection)).toEqual({
       text: 'Owned (golden)',
       owned: true,
+      golden: true,
     });
   });
 
   it('says plain owned when only the normal copy is held', () => {
     const collection = owned({ abilityNormal: [{ spellId: 116 }] });
-    expect(watchOwnership(card({ spell: 116 }), collection)?.text).toBe('Owned');
+    const badge = watchOwnership(card({ spell: 116 }), collection);
+    expect(badge?.text).toBe('Owned');
+    // Not golden: a normal copy must not be styled as the golden grade.
+    expect(badge?.golden).toBe(false);
+  });
+
+  it('never badges a starting ability, even one the baseline records golden', () => {
+    // A level-1 ability the player does not own in golden: the level-1 baseline
+    // seeds it owned in both grades for the slot optimiser, but the watchlist
+    // must not turn that into a false "Owned (golden)".
+    const startingCard = card({ spell: 116, families: ['DEFAULT'], requiredLevel: 1 });
+    const collection = buildOwnedCollection(
+      { abilityNormal: [], abilityGolden: [], talentNormal: [], talentGolden: [] },
+      [startingCard],
+    );
+    expect(watchOwnership(startingCard, collection)).toBeNull();
   });
 });
 

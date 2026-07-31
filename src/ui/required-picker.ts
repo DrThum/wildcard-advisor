@@ -74,7 +74,12 @@ export function createRequiredPicker(
       const button = h('button', { type: 'button', class: 'result' }, [
         h('span', { class: 'result-name' }, [
           h('span', { text: cardTitle(card) }),
-          badge ? h('span', { class: 'pick-owned owned', text: badge.text }) : null,
+          badge
+            ? h('span', {
+                class: `pick-owned owned${badge.golden ? ' golden' : ''}`,
+                text: badge.text,
+              })
+            : null,
         ]),
         h('span', {
           class: 'result-meta',

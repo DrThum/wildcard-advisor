@@ -389,9 +389,13 @@ button.ghost {
 
 /*
  * Ownership badge. Says only whether the player holds the card, never anything
- * about power -- a golden copy is scarcer to own, not a stronger spell. "Owned"
- * is quiet and affirmative; "still to acquire" is a muted to-do, deliberately no
- * louder than the thing it sits beside.
+ * about power -- a golden copy is scarcer to own, not a stronger spell. Plain
+ * "Owned" is quiet and affirmative; "still to acquire" is a muted to-do,
+ * deliberately no louder than the thing it sits beside.
+ *
+ * Gold is reserved for the golden grade and nothing else. Painting a normal
+ * "Owned" gold would read as owned *in golden* -- a claim the player does not
+ * hold -- so only `.owned.golden` gets the colour.
  */
 .pick-owned {
   font-size: 0.75rem;
@@ -402,6 +406,10 @@ button.ghost {
 }
 
 .pick-owned.owned {
+  color: var(--text);
+}
+
+.pick-owned.owned.golden {
   color: var(--gold);
   border-color: color-mix(in srgb, var(--gold) 45%, transparent);
 }
