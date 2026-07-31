@@ -24,6 +24,7 @@ interface CatalogCard {
   rank: string | null;
   description: string | null;
   families: string[];
+  rarities: string[];
 }
 
 type SpellType = 'ability' | 'talent';
@@ -33,6 +34,10 @@ interface ExportedSpell {
   type: SpellType;
   name: string;
   rank: string | null;
+  // Pack scarcity (COMMON..LEGENDARY), single-valued for every slottable card.
+  // This is `rarities`, NOT the `quality` advancement-roll axis they get confused
+  // with -- see CLAUDE.md. null only if the catalog carries no rarity for it.
+  rarity: string | null;
   tooltip: string | null;
 }
 
@@ -61,6 +66,7 @@ function main(): void {
       type,
       name: card.name,
       rank: card.rank ?? null,
+      rarity: card.rarities[0] ?? null,
       tooltip: card.description ?? null,
     });
   }
