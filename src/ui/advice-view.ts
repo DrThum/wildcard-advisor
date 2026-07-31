@@ -25,6 +25,8 @@ import { describeForPrompt } from '../advisor/prompt.ts';
 import type { AdviceResult } from '../advisor/advise.ts';
 import type { AdviceGroup, AdvicePick } from '../advisor/response.ts';
 import type { Candidate } from '../retrieval/retrieve.ts';
+import type { CardGrade } from '../domain/cards.ts';
+import type { OwnedCollection } from '../domain/ownership.ts';
 import type { SharedBuild } from './share-code.ts';
 import { h } from './dom.ts';
 import {
@@ -33,11 +35,15 @@ import {
   candidatesById,
   evidenceNotes,
   originLabel,
+  partitionSlots,
   problemHeadline,
   rarityLabel,
   shortlistLine,
   slotCount,
+  slotOwnership,
   usageLine,
+  watchOwnership,
+  type OwnershipBadge,
 } from './view-model.ts';
 
 /**
@@ -68,6 +74,15 @@ const SLOTS: Readonly<Record<AdviceGroup, number>> = {
  */
 const COUNTED: readonly AdviceGroup[] = ['startingAbilities', 'abilityCards', 'talentCards'];
 
+/**
+ * Groups shown as a golden/normal split once a collection is imported.
+ *
+ * Starting abilities are excluded although they are slotted too: every player
+ * owns them in both grades, so a split and its badges would be noise. The
+ * watchlist is excluded because a grant is a die roll with no slot to fill.
+ */
+const SPLIT_GROUPS: readonly AdviceGroup[] = ['abilityCards', 'talentCards'];
+
 const GROUP_NOTES: Readonly<Record<AdviceGroup, string>> = {
   startingAbilities:
     'Chosen outright at prestige, before the run starts. Only abilities available at level 1 ' +
@@ -89,11 +104,14 @@ const GROUP_NOTES: Readonly<Record<AdviceGroup, string>> = {
     'need rather than the build’s theme — the reason is in each line.',
 };
 
-export function renderAdvice(result: AdviceResult): HTMLElement {
+export function renderAdvice(
+  result: AdviceResult,
+  owned: OwnedCollection | null = null,
+): HTMLElement {
   const { advice, retrieval, usage } = result;
   const usageText = usageLine(usage);
 
-  return renderBuild(advice, candidatesById(retrieval), [
+  return renderBuild(advice, candidatesById(retrieval), owned, [
     renderShortlist(result),
     h('p', {
       class: 'note',
@@ -114,7 +132,10 @@ export function renderAdvice(result: AdviceResult): HTMLElement {
  * produces the first, and the note below is what stops the absence reading as
  * "these picks had no evidence" rather than "the evidence did not travel".
  */
-export function renderSharedBuild(build: SharedBuild): HTMLElement {
+export function renderSharedBuild(
+  build: SharedBuild,
+  owned: OwnedCollection | null = null,
+): HTMLElement {
   const stamp = build.catalogStamp.slice(0, 10);
   // Both kinds are checked against the card pool identically; they differ only
   // in whether the reasoning travelled, and the note says which one this is so
@@ -130,12 +151,13 @@ export function renderSharedBuild(build: SharedBuild): HTMLElement {
       'when the link was opened, so nothing here is a card the server does not have. Run your ' +
       'own query to see why each card fits.';
 
-  return renderBuild(build.advice, new Map(), [h('p', { class: 'note', text: note })]);
+  return renderBuild(build.advice, new Map(), owned, [h('p', { class: 'note', text: note })]);
 }
 
 function renderBuild(
   advice: AdviceResult['advice'],
   candidates: ReadonlyMap<number, Candidate>,
+  owned: OwnedCollection | null,
   footer: readonly (HTMLElement | null)[],
 ): HTMLElement {
   const headline = problemHeadline(advice.problems);
@@ -143,19 +165,19 @@ function renderBuild(
   return h('section', { class: 'advice' }, [
     advice.summary ? h('p', { class: 'summary', text: advice.summary }) : null,
     headline ? renderProblems(headline, advice) : null,
-    renderGroup('startingAbilities', advice.startingAbilities, candidates),
-    renderGroup('abilityCards', advice.abilityCards, candidates),
-    renderGroup('talentCards', advice.talentCards, candidates),
+    renderGroup('startingAbilities', advice.startingAbilities, candidates, owned),
+    renderGroup('abilityCards', advice.abilityCards, candidates, owned),
+    renderGroup('talentCards', advice.talentCards, candidates, owned),
     // After the loadout, because it is advice about the loadout. Before the
     // watchlist, because it is something the player does now.
     advice.path ? renderPath(advice.path) : null,
     // After the loadout, always: the loadout is what the player acts on, and
     // the watchlist is what they read while levelling.
     advice.watchAbilities.length > 0
-      ? renderGroup('watchAbilities', advice.watchAbilities, candidates)
+      ? renderGroup('watchAbilities', advice.watchAbilities, candidates, owned)
       : null,
     advice.watchTalents.length > 0
-      ? renderGroup('watchTalents', advice.watchTalents, candidates)
+      ? renderGroup('watchTalents', advice.watchTalents, candidates, owned)
       : null,
     advice.caveats
       ? h('section', { class: 'caveats' }, [
@@ -216,8 +238,12 @@ function renderGroup(
   group: AdviceGroup,
   picks: readonly AdvicePick[],
   candidates: ReadonlyMap<number, Candidate>,
+  owned: OwnedCollection | null,
 ): HTMLElement {
   const counted = COUNTED.includes(group);
+  // Only the ability/talent card groups split, and only once a collection is
+  // imported; everything else keeps today's single-list rendering.
+  const split = SPLIT_GROUPS.includes(group) ? partitionSlots(picks, owned) : null;
 
   return h('section', { class: counted ? 'group' : 'group watchlist' }, [
     h('h3', {}, [
@@ -229,15 +255,78 @@ function renderGroup(
     h('p', { class: 'note', text: GROUP_NOTES[group] }),
     picks.length === 0
       ? h('p', { class: 'empty', text: 'Nothing valid came back for this group.' })
-      : h(
-          'ol',
-          { class: 'picks' },
-          picks.map((pick) => renderPick(pick, candidates.get(pick.card.spell))),
-        ),
+      : split
+        ? renderSplit(split, candidates, owned)
+        : h(
+            'ol',
+            { class: 'picks' },
+            picks.map((pick) =>
+              renderPick(pick, candidates.get(pick.card.spell), watchBadge(group, pick, owned)),
+            ),
+          ),
   ]);
 }
 
-function renderPick(pick: AdvicePick, candidate: Candidate | undefined): HTMLElement {
+/**
+ * A watchlist entry's ownership badge, or null.
+ *
+ * Only the watchlist groups get one from here: a starting ability is owned by
+ * everyone (exempt), and the slotted groups are badged grade-by-grade inside
+ * `renderSplit`. Slotted-group calls reach this with a grade-less signal and
+ * fall through to null, which is why this is keyed on the group.
+ */
+function watchBadge(
+  group: AdviceGroup,
+  pick: AdvicePick,
+  owned: OwnedCollection | null,
+): OwnershipBadge | null {
+  if (group !== 'watchAbilities' && group !== 'watchTalents') return null;
+  return watchOwnership(pick.card, owned);
+}
+
+/**
+ * The golden and normal slots as two labelled lists.
+ *
+ * The subheadings are the whole point of an import: which three cards to slot
+ * golden and which three normal, chosen so the player has to acquire as little
+ * as possible. Each card is badged against the grade of the slot it sits in, so
+ * "Owned (golden)" means the golden slot is already filled and "Still to acquire
+ * (golden)" is a golden copy still to find.
+ */
+function renderSplit(
+  split: { golden: readonly AdvicePick[]; normal: readonly AdvicePick[] },
+  candidates: ReadonlyMap<number, Candidate>,
+  owned: OwnedCollection | null,
+): HTMLElement {
+  const side = (label: string, picks: readonly AdvicePick[], grade: CardGrade): HTMLElement | null =>
+    picks.length === 0
+      ? null
+      : h('div', { class: 'slot-side' }, [
+          h('h4', { text: label }),
+          h(
+            'ol',
+            { class: 'picks' },
+            picks.map((pick) =>
+              renderPick(
+                pick,
+                candidates.get(pick.card.spell),
+                slotOwnership(pick.card, grade, owned),
+              ),
+            ),
+          ),
+        ]);
+
+  return h('div', { class: 'slot-split' }, [
+    side('Golden slots', split.golden, 'GOLDEN'),
+    side('Normal slots', split.normal, 'NORMAL'),
+  ]);
+}
+
+function renderPick(
+  pick: AdvicePick,
+  candidate: Candidate | undefined,
+  badge: OwnershipBadge | null,
+): HTMLElement {
   const origin = originLabel(pick.card);
   const rarity = rarityLabel(pick.card);
   const notes = candidate ? evidenceNotes(candidate) : [];
@@ -253,6 +342,14 @@ function renderPick(pick: AdvicePick, candidate: Candidate | undefined): HTMLEle
             class: `pick-rarity rarity-${rarity.toLowerCase()}`,
             text: rarity,
             title: 'How hard this card is to obtain, not how strong it is',
+          })
+        : null,
+      // What the player already holds, once a collection is imported. Says
+      // nothing about power -- only whether this slot is filled or still to buy.
+      badge
+        ? h('span', {
+            class: `pick-owned ${badge.owned ? 'owned' : 'to-acquire'}`,
+            text: badge.text,
           })
         : null,
       // Labelled, because a pinned card is the player's decision rather than

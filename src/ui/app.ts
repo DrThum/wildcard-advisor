@@ -14,7 +14,12 @@
  * exists to prevent.
  */
 
-import { loadCatalog, type CatalogFile, type CatalogPath } from '../data/catalog-data.ts';
+import {
+  loadCatalog,
+  type CatalogCard,
+  type CatalogFile,
+  type CatalogPath,
+} from '../data/catalog-data.ts';
 import { loadSuggestions, type SuggestionFile } from '../data/suggestion-data.ts';
 import { buildIndex, type CardIndex } from '../retrieval/retrieve.ts';
 import { NoCandidatesError, advise } from '../advisor/advise.ts';
@@ -22,10 +27,12 @@ import { AdviceFormatError } from '../advisor/response.ts';
 import { LlmError } from '../llm/provider.ts';
 import { createProvider } from '../llm/registry.ts';
 import { LEVEL_CAP, buildTotals } from '../domain/catalog.ts';
+import { buildOwnedCollection, type OwnedCollection } from '../domain/ownership.ts';
 import { renderAdvice, renderSharedBuild } from './advice-view.ts';
 import { createRequiredPicker, type RequiredPicker } from './required-picker.ts';
 import { createSettingsPane } from './settings-pane.ts';
 import { createShareBar } from './share-bar.ts';
+import { createCollectionBar } from './collection-bar.ts';
 import {
   decodeShare,
   encodeShare,
@@ -34,6 +41,13 @@ import {
   shareUrl,
 } from './share-code.ts';
 import { clearAdvice, loadAdvice, saveAdvice } from './saved-advice.ts';
+import {
+  clearCollection,
+  loadCollection,
+  parseCollection,
+  saveCollection,
+  type StoredCollection,
+} from './owned-collection.ts';
 import { clear, h } from './dom.ts';
 import type { Advice } from '../advisor/response.ts';
 
@@ -63,6 +77,55 @@ export function mountApp(root: HTMLElement): void {
   let inFlight: AbortController | null = null;
   /** Whatever loadout is on screen, whoever produced it, for the share link. */
   let onScreen: Advice | null = null;
+  /** The cards, once loaded, needed to seed the level-1 ownership baseline. */
+  let catalogCards: readonly CatalogCard[] | null = null;
+  let storedCollection: StoredCollection | null = loadCollection();
+  /**
+   * How to redraw whatever is on screen against the current collection. Set by
+   * every render path so an import or clear can repaint in place, and reset to
+   * null while a query is in flight (nothing to repaint).
+   */
+  let renderOnScreen: ((owned: OwnedCollection | null) => HTMLElement) | null = null;
+
+  /**
+   * The owned-set, or null when no collection is imported or the catalog is not
+   * yet loaded. Rebuilt on demand: it depends on both the stored import and the
+   * catalog (for the baseline), and both can change under it.
+   */
+  function ownedCollection(): OwnedCollection | null {
+    if (!storedCollection || !catalogCards) return null;
+    return buildOwnedCollection(storedCollection.collection, catalogCards);
+  }
+
+  /** Puts a build on screen and remembers how to repaint it. */
+  function present(advice: Advice, draw: (owned: OwnedCollection | null) => HTMLElement): void {
+    renderOnScreen = draw;
+    onScreen = advice;
+    clear(output);
+    output.append(draw(ownedCollection()));
+    shareBar.setShareable(true);
+  }
+
+  /** Redraws the current build after the collection or catalog changed. */
+  function repaint(): void {
+    if (!renderOnScreen) return;
+    clear(output);
+    output.append(renderOnScreen(ownedCollection()));
+  }
+
+  const collectionBar = createCollectionBar({
+    onImport(text) {
+      // `parseCollection` throws on a bad paste; the bar catches and displays it.
+      storedCollection = saveCollection(parseCollection(text));
+      repaint();
+    },
+    onClear() {
+      clearCollection();
+      storedCollection = null;
+      repaint();
+    },
+    loaded: () => storedCollection,
+  });
 
   const shareBar = createShareBar({
     async linkToBuild(kind) {
@@ -106,6 +169,7 @@ export function mountApp(root: HTMLElement): void {
     settings.element,
     form,
     shareBar.element,
+    collectionBar.element,
     output,
   );
 
@@ -130,10 +194,7 @@ export function mountApp(root: HTMLElement): void {
    */
   async function showShared(code: string, catalog: CatalogFile): Promise<string> {
     const shared = await decodeShare(code, catalog);
-    clear(output);
-    output.append(renderSharedBuild(shared));
-    onScreen = shared.advice;
-    shareBar.setShareable(true);
+    present(shared.advice, (owned) => renderSharedBuild(shared, owned));
     history.replaceState(null, '', shareUrl(location.href, code));
     // Deliberately not saved: a shared build is someone else's answer, and
     // overwriting the player's own last loadout with it would lose theirs. The
@@ -149,9 +210,10 @@ export function mountApp(root: HTMLElement): void {
   // being opened, which needs the catalog and is what the player asked for.
   const saved = fragmentCode ? null : loadAdvice();
   if (saved) {
-    output.append(renderAdvice(saved));
-    onScreen = saved.advice;
-    shareBar.setShareable(true);
+    // Rendered before the catalog loads, so the level-1 baseline is not yet
+    // available -- `ownedCollection()` returns null here and marks appear once
+    // the catalog load repaints below.
+    present(saved.advice, (owned) => renderAdvice(saved, owned));
     say('Your last loadout, restored from this browser. A new query replaces it.');
   } else if (fragmentCode) {
     say('Opening a shared build…');
@@ -161,9 +223,17 @@ export function mountApp(root: HTMLElement): void {
     (loaded) => {
       index = buildIndex(loaded);
       paths = loaded.paths;
-      required = createRequiredPicker(loaded.cards, () => {
-        /* nothing to recompute: the query is read on submit */
-      });
+      catalogCards = loaded.cards;
+      required = createRequiredPicker(
+        loaded.cards,
+        () => {
+          /* nothing to recompute: the query is read on submit */
+        },
+        ownedCollection,
+      );
+      // A saved loadout was drawn before the catalog arrived, so its ownership
+      // marks (which need the level-1 baseline) are painted now.
+      repaint();
       clear(requiredSlot);
       requiredSlot.append(
         required.element,
@@ -223,6 +293,7 @@ export function mountApp(root: HTMLElement): void {
     updateSubmitState();
     clear(output);
     onScreen = null;
+    renderOnScreen = null;
     shareBar.setShareable(false);
     // Erased at the start of the query, not at the end: once the old loadout
     // leaves the screen it must not come back on a reload as if it were the
@@ -246,11 +317,8 @@ export function mountApp(root: HTMLElement): void {
       signal: controller.signal,
     })
       .then((result) => {
-        clear(output);
-        output.append(renderAdvice(result));
+        present(result.advice, (owned) => renderAdvice(result, owned));
         saveAdvice(result);
-        onScreen = result.advice;
-        shareBar.setShareable(true);
         say(
           result.advice.problems.length === 0
             ? 'Every pick resolved to a card on the shortlist.'

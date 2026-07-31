@@ -2,22 +2,39 @@ import { describe, expect, it } from 'vitest';
 
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
-import type { AdviceProblem } from '../advisor/response.ts';
+import type { AdviceProblem, AdvicePick } from '../advisor/response.ts';
 import { NO_THEME } from '../retrieval/theme.ts';
 import {
   cardTitle,
   candidatesById,
   GROUP_LABELS,
   evidenceNotes,
+  importedAgo,
   originLabel,
+  partitionSlots,
+  pickerOwnership,
   problemHeadline,
   rarityLabel,
   searchCards,
   shortlistLine,
   slotCount,
   slotLabel,
+  slotOwnership,
   usageLine,
+  watchOwnership,
 } from './view-model.ts';
+import { buildOwnedCollection, type ParsedOwnership } from '../domain/ownership.ts';
+
+function pick(spell: number, extra: Partial<CatalogCard> = {}): AdvicePick {
+  return { card: card({ spell, ...extra }), why: '', pinned: false };
+}
+
+function owned(overrides: Partial<ParsedOwnership>) {
+  return buildOwnedCollection(
+    { abilityNormal: [], abilityGolden: [], talentNormal: [], talentGolden: [], ...overrides },
+    [],
+  );
+}
 
 function card(overrides: Partial<CatalogCard> = {}): CatalogCard {
   return {
@@ -328,5 +345,105 @@ describe('problemHeadline — prerequisite and redundancy drops', () => {
     expect(problemHeadline([problem('unmet-form'), problem('unknown-spell')])).toContain(
       'did not resolve to a usable card',
     );
+  });
+});
+
+describe('partitionSlots', () => {
+  it('is null with no collection, so the view stays collapsed', () => {
+    expect(partitionSlots([pick(1), pick(2)], null)).toBeNull();
+  });
+
+  it('carries the picks through the split, golden-owned into golden slots', () => {
+    const collection = owned({ abilityGolden: [{ spellId: 4 }] });
+    const picks = [1, 2, 3, 4, 5, 6].map((s) => pick(s));
+    const view = partitionSlots(picks, collection);
+    expect(view?.golden.map((p) => p.card.spell)).toContain(4);
+    expect(view?.golden.length).toBe(3);
+    expect(view?.normal.length).toBe(3);
+  });
+
+  it('preserves the pinned flag on the picks it partitions', () => {
+    const collection = owned({});
+    const pinned: AdvicePick = { card: card({ spell: 9 }), why: '', pinned: true };
+    const view = partitionSlots([pinned], collection);
+    expect([...(view?.golden ?? []), ...(view?.normal ?? [])][0]?.pinned).toBe(true);
+  });
+});
+
+describe('slotOwnership', () => {
+  it('is null with no collection', () => {
+    expect(slotOwnership(card(), 'GOLDEN', null)).toBeNull();
+  });
+
+  it('needs the matching copy: a normal copy does not fill a golden slot', () => {
+    const collection = owned({ abilityNormal: [{ spellId: 116 }] });
+    expect(slotOwnership(card({ spell: 116 }), 'GOLDEN', collection)).toEqual({
+      text: 'Still to acquire (golden)',
+      owned: false,
+    });
+    expect(slotOwnership(card({ spell: 116 }), 'NORMAL', collection)).toEqual({
+      text: 'Owned',
+      owned: true,
+    });
+  });
+
+  it('marks a held golden copy as owned', () => {
+    const collection = owned({ abilityGolden: [{ spellId: 116 }] });
+    expect(slotOwnership(card({ spell: 116 }), 'GOLDEN', collection)).toEqual({
+      text: 'Owned (golden)',
+      owned: true,
+    });
+  });
+});
+
+describe('watchOwnership', () => {
+  it('is null when the player owns neither copy — a grant needs no ownership', () => {
+    expect(watchOwnership(card({ spell: 116 }), owned({}))).toBeNull();
+  });
+
+  it('surfaces golden when held, since it is the copy worth slotting', () => {
+    const collection = owned({ abilityGolden: [{ spellId: 116 }], abilityNormal: [{ spellId: 116 }] });
+    expect(watchOwnership(card({ spell: 116 }), collection)).toEqual({
+      text: 'Owned (golden)',
+      owned: true,
+    });
+  });
+
+  it('says plain owned when only the normal copy is held', () => {
+    const collection = owned({ abilityNormal: [{ spellId: 116 }] });
+    expect(watchOwnership(card({ spell: 116 }), collection)?.text).toBe('Owned');
+  });
+});
+
+describe('pickerOwnership', () => {
+  it('never badges a starting ability, which every player owns', () => {
+    const startingCard = card({ spell: 116, families: ['DEFAULT'], requiredLevel: 1 });
+    const collection = buildOwnedCollection(
+      { abilityNormal: [], abilityGolden: [], talentNormal: [], talentGolden: [] },
+      [startingCard],
+    );
+    expect(pickerOwnership(startingCard, collection)).toBeNull();
+  });
+
+  it('badges a non-starting card the player owns', () => {
+    const collection = owned({ talentGolden: [{ spellId: 116 }] });
+    expect(pickerOwnership(card({ spell: 116, requiredLevel: 12 }), collection)?.owned).toBe(true);
+  });
+});
+
+describe('importedAgo', () => {
+  const base = new Date('2026-07-31T12:00:00Z');
+  const ago = (ms: number) => importedAgo(new Date(base.getTime() - ms).toISOString(), base);
+
+  it('reads coarsely from just now to days', () => {
+    expect(ago(5_000)).toBe('just now');
+    expect(ago(60_000)).toBe('1 minute ago');
+    expect(ago(5 * 60_000)).toBe('5 minutes ago');
+    expect(ago(60 * 60_000)).toBe('1 hour ago');
+    expect(ago(3 * 24 * 60 * 60_000)).toBe('3 days ago');
+  });
+
+  it('degrades to a phrase rather than NaN on a bad timestamp', () => {
+    expect(importedAgo('not a date', base)).toBe('at an unknown time');
   });
 });

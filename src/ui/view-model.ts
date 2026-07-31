@@ -16,8 +16,10 @@
 
 import type { CatalogCard } from '../data/catalog-data.ts';
 import type { Candidate, RetrievalResult } from '../retrieval/retrieve.ts';
-import type { AdviceProblem, ProblemGroup } from '../advisor/response.ts';
+import type { AdviceProblem, AdvicePick, ProblemGroup } from '../advisor/response.ts';
+import type { CardGrade } from '../domain/cards.ts';
 import { cardRarity, isStartingAbility } from '../domain/cards.ts';
+import { assignSlots, ownershipState, type OwnedCollection } from '../domain/ownership.ts';
 import { utilityLabel } from '../domain/utility.ts';
 
 /** Full title of a card: "Frostbolt (Rank 3)". */
@@ -213,6 +215,137 @@ export function usageLine(
 ): string | null {
   if (!usage) return null;
   return `${String(usage.inputTokens)} tokens in, ${String(usage.outputTokens)} out`;
+}
+
+/**
+ * Ownership overlay: the render-time marks that give the golden/normal split its
+ * only meaning.
+ *
+ * All of this collapses to "nothing" when there is no imported collection --
+ * `partitionSlots` returns null and every badge helper returns null -- so a
+ * player who has not imported sees exactly today's view. The overlay never
+ * reaches retrieval, ranking or the model; it is read from `(Advice, owned)`
+ * here and nowhere else.
+ */
+
+/** A short mark shown next to a card. `owned` chooses the tone, not the words. */
+export interface OwnershipBadge {
+  readonly text: string;
+  /** True when it says the player has the card; false when it is still to get. */
+  readonly owned: boolean;
+}
+
+export interface SlottedView {
+  readonly golden: readonly AdvicePick[];
+  readonly normal: readonly AdvicePick[];
+}
+
+/**
+ * The golden/normal split for one slotted group, or null with no collection.
+ *
+ * Delegates the acquisition-cost optimisation to `assignSlots`; the only work
+ * here is carrying the `AdvicePick` (with its reasoning and pinned flag) through
+ * a domain function that speaks in bare `{ spell }`. A group's spells are unique
+ * -- `parseAdvice` drops duplicates -- so a spell-keyed map round-trips them
+ * without loss.
+ */
+export function partitionSlots(
+  picks: readonly AdvicePick[],
+  owned: OwnedCollection | null,
+): SlottedView | null {
+  if (!owned) return null;
+  const bySpell = new Map(picks.map((p) => [p.card.spell, p]));
+  const split = assignSlots(
+    picks.map((p) => p.card),
+    owned,
+  );
+  return {
+    golden: split.golden.map((c) => bySpell.get(c.spell)!),
+    normal: split.normal.map((c) => bySpell.get(c.spell)!),
+  };
+}
+
+/**
+ * The badge for a card sitting in a slot of a known grade.
+ *
+ * Grade-specific because the slot demands that exact copy: a golden slot needs a
+ * golden copy, so owning the normal one does not fill it. "Still to acquire"
+ * rather than "not owned" keeps it a to-do the player can act on.
+ */
+export function slotOwnership(
+  card: CatalogCard,
+  grade: CardGrade,
+  owned: OwnedCollection | null,
+): OwnershipBadge | null {
+  if (!owned) return null;
+  const state = ownershipState(card, owned);
+  const has = grade === 'GOLDEN' ? state.golden : state.normal;
+  const suffix = grade === 'GOLDEN' ? ' (golden)' : '';
+  return has
+    ? { text: `Owned${suffix}`, owned: true }
+    : { text: `Still to acquire${suffix}`, owned: false };
+}
+
+/**
+ * The badge for a watchlist entry, or null when the player owns neither copy.
+ *
+ * A watchlist entry is a die roll, not a slot, so there is no grade to satisfy
+ * and nothing to acquire -- the mark is only useful when the player *already*
+ * owns the card, because then they can slot it outright instead of waiting for
+ * the grant. Golden is surfaced when held because it is the scarcer copy and the
+ * one worth spending a golden slot on.
+ */
+export function watchOwnership(
+  card: CatalogCard,
+  owned: OwnedCollection | null,
+): OwnershipBadge | null {
+  if (!owned) return null;
+  const state = ownershipState(card, owned);
+  if (state.golden) return { text: 'Owned (golden)', owned: true };
+  if (state.normal) return { text: 'Owned', owned: true };
+  return null;
+}
+
+/**
+ * The badge for a card in the build-defining picker, or null.
+ *
+ * Same "you have it" hint as the watchlist, but starting abilities are exempt:
+ * every player owns them in both grades by the level-1 baseline, so a badge
+ * there is noise on every single level-1 card.
+ */
+export function pickerOwnership(
+  card: CatalogCard,
+  owned: OwnedCollection | null,
+): OwnershipBadge | null {
+  if (!owned || isStartingAbility(card)) return null;
+  return watchOwnership(card, owned);
+}
+
+/**
+ * "just now", "5 minutes ago", "3 days ago" — coarse on purpose.
+ *
+ * The player only needs to know roughly how stale the import is, and a live
+ * seconds counter would demand a timer. `now` is injectable so the wording is
+ * testable without mocking the clock.
+ */
+export function importedAgo(isoTimestamp: string, now: Date = new Date()): string {
+  const then = new Date(isoTimestamp).getTime();
+  if (Number.isNaN(then)) return 'at an unknown time';
+
+  const seconds = Math.max(0, Math.round((now.getTime() - then) / 1000));
+  if (seconds < 45) return 'just now';
+
+  const minutes = seconds / 60;
+  if (minutes < 45) return plural(Math.round(minutes), 'minute');
+
+  const hours = minutes / 60;
+  if (hours < 22) return plural(Math.round(hours), 'hour');
+
+  return plural(Math.round(hours / 24), 'day');
+}
+
+function plural(value: number, unit: string): string {
+  return `${String(value)} ${unit}${value === 1 ? '' : 's'} ago`;
 }
 
 export function shortlistLine(retrieval: RetrievalResult): string {

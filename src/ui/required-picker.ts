@@ -15,8 +15,9 @@
  */
 
 import type { CatalogCard } from '../data/catalog-data.ts';
+import type { OwnedCollection } from '../domain/ownership.ts';
 import { clear, h } from './dom.ts';
-import { cardTitle, originLabel, searchCards, slotLabel } from './view-model.ts';
+import { cardTitle, originLabel, pickerOwnership, searchCards, slotLabel } from './view-model.ts';
 
 export interface RequiredPicker {
   readonly element: HTMLElement;
@@ -26,6 +27,7 @@ export interface RequiredPicker {
 export function createRequiredPicker(
   cards: readonly CatalogCard[],
   onChange: () => void,
+  ownedCollection: () => OwnedCollection | null = () => null,
 ): RequiredPicker {
   const chosen = new Map<number, CatalogCard>();
 
@@ -65,8 +67,15 @@ export function createRequiredPicker(
 
     for (const card of matches) {
       const origin = originLabel(card);
+      // Whether the player already holds this card, once a collection is
+      // imported. Starting abilities are exempt inside `pickerOwnership` -- every
+      // player owns them, so a badge there is noise.
+      const badge = pickerOwnership(card, ownedCollection());
       const button = h('button', { type: 'button', class: 'result' }, [
-        h('span', { class: 'result-name', text: cardTitle(card) }),
+        h('span', { class: 'result-name' }, [
+          h('span', { text: cardTitle(card) }),
+          badge ? h('span', { class: 'pick-owned owned', text: badge.text }) : null,
+        ]),
         h('span', {
           class: 'result-meta',
           text: origin ? `${slotLabel(card)} · ${origin}` : slotLabel(card),

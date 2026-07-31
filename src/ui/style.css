@@ -387,6 +387,86 @@ button.ghost {
   color: #ff8000;
 }
 
+/*
+ * Ownership badge. Says only whether the player holds the card, never anything
+ * about power -- a golden copy is scarcer to own, not a stronger spell. "Owned"
+ * is quiet and affirmative; "still to acquire" is a muted to-do, deliberately no
+ * louder than the thing it sits beside.
+ */
+.pick-owned {
+  font-size: 0.75rem;
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.pick-owned.owned {
+  color: var(--gold);
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+}
+
+.pick-owned.to-acquire {
+  color: var(--muted);
+}
+
+.result-name .pick-owned {
+  margin-left: 0.4rem;
+}
+
+/*
+ * The golden/normal split, shown only once a collection is imported. Two columns
+ * on a wide screen, stacked when narrow. The slots hold the same kind of card --
+ * the split is about which copy the player owns, not about importance -- so the
+ * two sides are given equal visual weight.
+ */
+.slot-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.slot-side h4 {
+  margin-bottom: 0.5rem;
+}
+
+@media (max-width: 40rem) {
+  .slot-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Importing a collection */
+
+.collection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+
+.collection-box summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.collection-box[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.collection-import {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  width: 100%;
+}
+
+.collection-state {
+  margin: 0;
+}
+
 .pick-why {
   margin: 0.15rem 0;
 }
