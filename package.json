@@ -15,8 +15,11 @@
     "format": "prettier --write .",
     "dbc:probe": "tsx tools/dbc/cli.ts probe",
     "dbc:dump": "tsx tools/dbc/cli.ts dump",
+    "dbc:extract": "bash tools/extract-dbc.sh",
     "catalog:build": "tsx tools/build-catalog.ts",
-    "suggestions:build": "tsx tools/build-suggestions.ts"
+    "spells:export": "tsx tools/export-spells.ts",
+    "suggestions:build": "tsx tools/build-suggestions.ts",
+    "data:build": "pnpm dbc:extract && pnpm catalog:build && pnpm suggestions:build"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",

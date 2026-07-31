@@ -40,6 +40,11 @@ solved problem and getting them subtly wrong is silent data corruption.
 
 Files land in `client/<archive>/DBFilesClient/` (gitignored, 1.1 GB).
 
+`pnpm dbc:extract` (`tools/extract-dbc.sh`) does this for `patch-M`, `patch-S`
+and `patch-T` — the only three the catalog build reads. `pnpm data:build` runs
+that, then `catalog:build`, then `suggestions:build`, i.e. the whole re-fetch in
+one step.
+
 ## Spell.dbc
 
 |                    |  Stock |        Ascension |

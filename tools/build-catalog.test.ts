@@ -109,13 +109,13 @@ describe('the committed catalog', () => {
   const cards = catalog.cards;
 
   it('holds the full card pool', () => {
-    expect(cards).toHaveLength(3092);
+    expect(cards).toHaveLength(3137);
   });
 
   it('matches the family counts derived from SkillCard.dbc', () => {
     const count = (family: string) => cards.filter((c) => c.families.includes(family)).length;
-    expect(count('DEFAULT')).toBe(1311);
-    expect(count('TALENT')).toBe(1750);
+    expect(count('DEFAULT')).toBe(1324);
+    expect(count('TALENT')).toBe(1782);
     expect(count('LUCKY')).toBe(565);
   });
 
@@ -220,7 +220,7 @@ describe('the committed catalog', () => {
   });
 
   it('carries the equipped-item gates', () => {
-    expect(cards.filter((c) => c.requiresEquip !== null)).toHaveLength(373);
+    expect(cards.filter((c) => c.requiresEquip !== null)).toHaveLength(374);
   });
 
   it.each([

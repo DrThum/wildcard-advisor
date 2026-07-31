@@ -127,9 +127,11 @@ freely at any time.
 
 ## Working notes
 
-- **`client/` is 1.1 GB and gitignored.** Regenerate with `smpq` if missing; the
-  archive list is in `docs/dbc-findings.md`. The catalog is committed, so tests
-  and builds do **not** need it — only `pnpm catalog:build` does.
+- **`client/` is 1.1 GB and gitignored.** Regenerate with `pnpm dbc:extract`
+  (wraps `smpq`; archive list in `docs/dbc-findings.md`). The catalog is
+  committed, so tests and builds do **not** need it — only `pnpm catalog:build`
+  does. `pnpm data:build` re-extracts and rebuilds catalog + suggestions in one
+  step.
 - **`pnpm lint` output is mangled** by the user's global RTK hook. Use
   `rtk proxy "npx eslint ."` for real output.
 - Commands are listed in `CLAUDE.md`.

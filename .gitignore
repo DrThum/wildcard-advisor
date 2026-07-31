@@ -8,6 +8,7 @@ client/
 *.dbc
 *.MPQ
 *.mpq
+data/spell-export.json
 
 # Serena MCP server workspace cache. Per-machine, not project state.
 .serena/
